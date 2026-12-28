@@ -15,7 +15,7 @@ const CAINIAO_CHROME_LINE_RE =
 const CARD_CARRIER_STATUS_RE =
   /^(?:顺丰|京东|圆通|中通|申通|韵达|极兔|德邦|邮政|EMS|丹鸟|菜鸟)(?:速运|快递|物流|速递|直送)?\s*[|｜]\s*(.+)$/i;
 
-const AD_FEED_DIVIDER_RE = /^(?:猜你喜欢|为你推荐|好物推荐|精选好物|更多推荐|超值好物)$/;
+const AD_FEED_DIVIDER_RE = /^(?:猜你喜欢|为你推荐|好物推荐|精选好物|更多推荐|超值好物|近日签收|近期签收|历史包裹|全部包裹[，,\s]*\d{1,4}\s*件)$/;
 
 const HARD_PARCEL_EVENT_RE =
   /签收通知|包裹签收|办理签收|已签收|(?:已由)?(?:本人|收件人|客户)签收|您签收了|取件成功|取见成功|已取件|已出库|包裹已取出|签收成功|已到达.{0,12}(?:驿站|快递柜|丰巢|菜鸟|近邻宝|兔喜)|已放入.{0,10}(?:快递柜|丰巢|驿站)|已入站|派送中|正在派送|已揽收|已离开.{1,16}发往|运输通知|滞留通知|包裹待取通知|您有新的快递|包裹到站啦/;
@@ -282,31 +282,109 @@ export interface CainiaoHomeSnapshot {
   declaredReadyCount?: number;
   declaredTotalReceive?: number;
   declaredEmpty: boolean;
+  readySectionClosed: boolean;
+  hasExpandToggle: boolean;
   visiblePickupCodes: string[];
 }
+
+const SINGLE_DETAIL_PAGE_RE = /(?:物流详情|运单详情|包裹详情|回到地图模式|服务已失效|WVUCWebView|复制单号|联系快递员)/i;
+const EXPAND_COLLAPSED_RE = /(?:展开(?:全部|更多)?|查看全部(?:\s*\d+\s*件)?|还有\s*\d+\s*[个件](?:包裹|待取)?|更多待取|全部待取)/;
+const POST_READY_SECTION_LINE_RE = /^(?:近日签收|近期签收|历史包裹|全部包裹[，,\s]*\d{1,4}\s*件|运输中(?:\s*\d{1,2}\s*件)?|在途包裹(?:\s*\d{1,2}\s*件)?)$/;
 
 export function parseCainiaoHomeSnapshot(rawText: string): CainiaoHomeSnapshot {
   const raw = String(rawText || "");
   if (!raw.trim()) {
-    return { isHomeList: false, declaredEmpty: false, visiblePickupCodes: [] };
+    return {
+      isHomeList: false,
+      declaredEmpty: false,
+      readySectionClosed: false,
+      hasExpandToggle: false,
+      visiblePickupCodes: [],
+    };
   }
+  const lines = raw.split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim()).filter(Boolean);
+  const isSingleDetail = SINGLE_DETAIL_PAGE_RE.test(raw) || extractTrackingNumbers(raw).length > 0;
   const readyM = /(?:到站包裹|待取包裹|待取件)\s*(\d{1,2})\s*件/.exec(raw);
+  let declaredReadyCount = readyM ? Number(readyM[1]) : undefined;
+  if (declaredReadyCount === undefined) {
+    for (let i = 0; i + 1 < lines.length; i++) {
+      const mCnt = /^(\d{1,2})\s*件$/.exec(lines[i]);
+      if (mCnt && /菜鸟驿站|丰巢|快递柜|驿站/.test(lines[i + 1])) {
+        declaredReadyCount = Number(mCnt[1]);
+        break;
+      }
+    }
+  }
   const recvM = /查收\s*(\d{1,2})(?!\d)/.exec(raw);
-  const declaredReadyCount = readyM ? Number(readyM[1]) : undefined;
   const declaredTotalReceive = recvM ? Number(recvM[1]) : undefined;
   const declaredEmpty = /(?:暂无待取(?:包裹|快递)|暂无(?:待收|可取)?包裹|当前无待取|全部(?:包裹)?已取完|没有待取(?:包裹|快递))/.test(raw);
+  const hasExpandToggle = EXPAND_COLLAPSED_RE.test(raw);
   const hasHomeChrome =
     declaredReadyCount !== undefined
     || declaredTotalReceive !== undefined
     || declaredEmpty
-    || (/取包裹/.test(raw) && /(?:寄包裹|寄退|同城闪送|运输中|到站包裹|查全网电商包裹)/.test(raw));
+    || (/取包裹/.test(raw) && /(?:寄包裹|寄退|同城闪送|运输中|到站包裹|查全网电商包裹)/.test(raw))
+    || /(?:近日签收|近期签收)/.test(raw)
+    || /全部包裹[，,\s]*\d{1,4}\s*件/.test(raw);
+
   const cleaned = stripParcelAdNoiseLines(raw);
   const visiblePickupCodes = extractAllPickupCodes(cleaned);
+
+  // 双向锚定判定「待取区已完整枚举结束」，防止用户只滑到列表下半截时误销上方未取件：
+  // 1) 有可见取件码时：上方必须看到待取区起点（驿站分组头/到站包裹/待取包裹/查收/取包裹），下方必须看到结束边界（近日签收/全部包裹/运输中/在途包裹）
+  // 2) 无可见取件码时：上方必须看到首页顶栏锚点（查收/取包裹/寄包裹/到站包裹/暂无待取），下方看到结束边界或明确空态
+  const TOP_READY_START_RE = /(?:^菜鸟驿站$|菜鸟驿站|丰巢|快递柜|驿站|到站包裹|待取包裹|待取件|查收\s*\d|取包裹|寄包裹)/;
+  const TOP_HOME_ANCHOR_RE = /(?:到站包裹|待取包裹|待取件|查收\s*\d|取包裹|寄包裹|暂无待取|暂无(?:待收|可取)?包裹|当前无待取)/;
+
+  let firstCodeLineIdx = -1;
+  let lastCodeLineIdx = -1;
+  if (visiblePickupCodes.length > 0) {
+    for (let i = 0; i < lines.length; i++) {
+      const upper = lines[i].toUpperCase();
+      if (visiblePickupCodes.some((c) => upper.includes(c))) {
+        if (firstCodeLineIdx < 0) firstCodeLineIdx = i;
+        lastCodeLineIdx = i;
+      }
+    }
+  }
+  let hasTopAnchor = false;
+  if (visiblePickupCodes.length > 0) {
+    for (let i = 0; i < firstCodeLineIdx; i++) {
+      if (TOP_READY_START_RE.test(lines[i])) {
+        hasTopAnchor = true;
+        break;
+      }
+    }
+  } else {
+    for (let i = 0; i < lines.length; i++) {
+      if (TOP_HOME_ANCHOR_RE.test(lines[i])) {
+        hasTopAnchor = true;
+        break;
+      }
+    }
+  }
+  let hasPostReadyAfterCodes = false;
+  for (let i = Math.max(0, lastCodeLineIdx + 1); i < lines.length; i++) {
+    const cleanLine = lines[i].replace(/[，,。、]+$/, "").trim();
+    if (POST_READY_SECTION_LINE_RE.test(cleanLine)) {
+      hasPostReadyAfterCodes = true;
+      break;
+    }
+  }
+  const readySectionClosed =
+    !isSingleDetail
+    && !hasExpandToggle
+    && hasHomeChrome
+    && hasTopAnchor
+    && (hasPostReadyAfterCodes || declaredEmpty);
+
   return {
-    isHomeList: hasHomeChrome,
+    isHomeList: !isSingleDetail && (hasHomeChrome || readySectionClosed),
     ...(declaredReadyCount !== undefined ? { declaredReadyCount } : {}),
     ...(declaredTotalReceive !== undefined ? { declaredTotalReceive } : {}),
     declaredEmpty,
+    readySectionClosed,
+    hasExpandToggle,
     visiblePickupCodes,
   };
 }

@@ -472,10 +472,21 @@ export function ingestParcelText(input: {
       homeSnap.declaredReadyCount !== undefined
       && homeSnap.declaredReadyCount > 0
       && visibleCodeSet.size >= homeSnap.declaredReadyCount;
+    const declaredCountBlocksClose =
+      homeSnap.declaredReadyCount !== undefined
+      && visibleCodeSet.size < homeSnap.declaredReadyCount;
+    const confirmedClosedReadySection =
+      homeSnap.readySectionClosed
+      && !homeSnap.hasExpandToggle
+      && !declaredCountBlocksClose
+      && visibleCodeSet.size < cainiaoReady.length;
     const unmatchedSubsetReady =
       hasRecentUnmatchedPickup && visibleCodeSet.size < cainiaoReady.length;
 
-    if (cainiaoReady.length > 0 && (confirmedZeroReady || confirmedFullReadyList || unmatchedSubsetReady)) {
+    if (
+      cainiaoReady.length > 0
+      && (confirmedZeroReady || confirmedFullReadyList || confirmedClosedReadySection || unmatchedSubsetReady)
+    ) {
       const missing = confirmedZeroReady
         ? cainiaoReady
         : cainiaoReady.filter((p) => !p.pickupCode || !visibleCodeSet.has(p.pickupCode.toUpperCase()));

@@ -790,3 +790,94 @@ test("📦 菜鸟二次同步严格去重（过滤 1件/2件 数量噪声）+ �
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("📦 菜鸟首页待取区闭合对账：已取件自动核销只留剩余待取件，且折叠/下滑/详情页绝不误销", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "partita-cainiao-closed-reconcile-"));
+  _setParcelsFileForTest(path.join(dir, "parcels.json"));
+  try {
+    // 1. 先录 3 件菜鸟待取件（模拟前一日状态）
+    const initHome = [
+      "到站包裹 3件",
+      "菜鸟驿站",
+      "青石大学菜鸟驿站",
+      "12-3-4567",
+      "示例零食礼盒_",
+      "申通快递 | 已入站1天",
+      "34-5-6789",
+      "圆通速递 | 已入站2天",
+      "78-9-0123",
+      "示例文具套装",
+      "韵达快递 | 今日入站",
+    ].join("\n");
+    ingestParcelText({ text: initHome, sourceLabel: "菜鸟同步", origin: "screen_sync", atMs: T0 });
+    assert.equal(listParcels(T0 + 1000).filter((p) => p.status === "ready_for_pickup").length, 3);
+
+    // 2. 安全防线 A：单件详情页（带 WVUCWebView / 运单号）绝不误销其余 2 件
+    ingestParcelText({
+      text: "WVUCWebView\n回到地图模式\n申通快递 777000000000001\n青石大学菜鸟驿站\n12-3-4567",
+      sourceLabel: "菜鸟同步",
+      origin: "screen_sync",
+      atMs: T0 + 120_000,
+    });
+    assert.equal(listParcels(T0 + 121_000).filter((p) => p.status === "ready_for_pickup").length, 3);
+
+    // 3. 安全防线 B：列表被「展开全部」折叠或头部声明「到站包裹 3件」但仅露 1 件时，绝不误销
+    ingestParcelText({
+      text: "到站包裹 3件\n菜鸟驿站\n青石大学菜鸟驿站\n12-3-4567\n申通快递 | 已入站1天\n展开全部\n近日签收\n全部包裹，18件",
+      sourceLabel: "菜鸟同步",
+      origin: "screen_sync",
+      atMs: T0 + 240_000,
+    });
+    assert.equal(listParcels(T0 + 241_000).filter((p) => p.status === "ready_for_pickup").length, 3);
+
+    // 4. 安全防线 C：用户下滑到列表下半截（丢失上方驿站/首页顶栏锚点，只露 1 件+近日签收）绝不误销
+    ingestParcelText({
+      text: "12-3-4567\n申通快递 | 已入站1天\n近日签收\n全部包裹，18件",
+      sourceLabel: "菜鸟同步",
+      origin: "screen_sync",
+      atMs: T0 + 300_000,
+    });
+    assert.equal(listParcels(T0 + 301_000).filter((p) => p.status === "ready_for_pickup").length, 3);
+
+    // 5. 真实场景：取走 2 件后打开菜鸟首页（即使旧版手机没传「到站包裹 1件」，仍看到「菜鸟驿站 → 12-3-4567 → 近日签收 → 全部包裹，18件」）
+    const afterPickTwo = [
+      "菜鸟驿站",
+      "青石大学菜鸟驿站",
+      "12-3-4567",
+      "示例零食礼盒_",
+      "申通快递 | 已入站1天",
+      "近日签收",
+      "全部包裹，18件",
+      "线上选车全程手机操作，车型丰富又齐全",
+    ].join("\n");
+    const rReconcile = ingestParcelText({
+      text: afterPickTwo,
+      sourceLabel: "菜鸟同步",
+      origin: "screen_sync",
+      atMs: T0 + 600_000,
+    });
+    assert.ok(rReconcile && rReconcile.changed);
+    const leftReady = listParcels(T0 + 601_000).filter((p) => p.status === "ready_for_pickup");
+    assert.equal(leftReady.length, 1, "已取的 2 件应自动核销，只保留剩下的待取件");
+    assert.equal(leftReady[0].pickupCode, "12-3-4567");
+    assert.doesNotMatch(leftReady[0].lastNote, /线上选车/, "近日签收下方的广告不得混入包裹备注");
+
+    // 6. 最后一件也取完后再打开菜鸟首页（查收 0 + 近日签收 + 全部包裹，19件）→ 全部清零
+    const afterPickAll = [
+      "查收 0",
+      "近日签收",
+      "全部包裹，19件",
+    ].join("\n");
+    const rZero = ingestParcelText({
+      text: afterPickAll,
+      sourceLabel: "菜鸟同步",
+      origin: "screen_sync",
+      atMs: T0 + 900_000,
+    });
+    assert.ok(rZero && rZero.changed);
+    assert.equal(listParcels(T0 + 901_000).filter((p) => p.status === "ready_for_pickup").length, 0);
+  } finally {
+    _setParcelsFileForTest(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
