@@ -20,7 +20,7 @@ const noticeTone = ref<"ok" | "err" | "warn">("ok");
 const busyId = ref("");
 const importBusy = ref(false);
 
-const repoDraft = ref("by107-xun/soul-link");
+const repoDraft = ref("by107-xun/partita");
 const tagDraft = ref("v0.2.0");
 const mirrorDraft = ref("");
 const updateChecking = ref(false);

@@ -427,7 +427,7 @@ export const MODULE_CATALOG: readonly ModuleSpec[] = [
   },
 ];
 
-const DEFAULT_GITHUB_REPO = "by107-xun/soul-link";
+const DEFAULT_GITHUB_REPO = "by107-xun/partita";
 const DEFAULT_RELEASE_TAG = "v0.2.0";
 const MAX_IMPORT_ZIP_BYTES = 180 * 1024 * 1024;
 const MAX_MOD_UNZIP_BYTES = 512 * 1024 * 1024;

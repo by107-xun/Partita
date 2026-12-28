@@ -7,6 +7,7 @@ import { buildDshBrief } from "../dshBrief";
 import { decidePermit, gatePatchYaml, gateRules } from "../workPolicy";
 import {
   _setMiniSkydiveConfigFileForTest,
+  buildMiniSkydiveOutcomeReport,
   buildMiniSkydiveVoiceAck,
   detectMiniSkydiveInstall,
   dispatchMiniSkydiveFastGui,
@@ -16,8 +17,10 @@ import {
   miniSkydiveDshMcpSpec,
   parseMiniSkydiveFastGuiIntent,
   probeMiniSkydiveDaemon,
+  recentMiniSkydiveJob,
   resetMiniSkydiveAckStateForTest,
   saveMiniSkydiveConfig,
+  trimAtSentenceBoundary,
 } from "./miniSkydiveBridge";
 
 test("🖱️ MiniSkydive 深度联动配置探测、dsh MCP 注入与 AGENTS.md 规矩生成", () => {
@@ -313,8 +316,73 @@ test("🔒 电脑锁屏时自动拦截桌面盲点，但仍允许手机 ADB 目�
     });
     assert.equal(phoneDone, "手机已点开");
     assert.ok(hits.some((u) => u.endsWith("/v1/device")), "应动态切换手机 ADB 目标");
+    const last = recentMiniSkydiveJob();
+    assert.ok(last && last.ok === true && last.paused === false, "recentMiniSkydiveJob 应记录成功状态");
   } finally {
     _setMiniSkydiveConfigFileForTest(null);
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("📣 buildMiniSkydiveOutcomeReport & extractMiniSkydiveRunOutcome：暂停/拒绝必走电脑端播报与失败事实，短成功不啰嗦", () => {
+  const stealthPaused = extractMiniSkydiveRunOutcome({
+    status: "completed",
+    steps: [{ step: 1, actions: [{ verb: "say", args: { text: "需要扫码登录后才能继续。" } }] }],
+    last_reflection: { task_completed: false, should_continue: false, next_action_plan: "等待用户扫码" },
+  });
+  assert.equal(stealthPaused.paused, true);
+  assert.equal(stealthPaused.ok, false);
+
+  const pausedRep = buildMiniSkydiveOutcomeReport("打开工作台并导出报表", {
+    ok: false,
+    status: "paused",
+    paused: true,
+    sayText: "页面要求扫码登录，我现在点不了。你可以扫完码再喊我继续。",
+    stepsCount: 1,
+    summary: "页面要求扫码登录",
+    elapsedMs: 4200,
+    block: { blocked: true, kind: "login_or_captcha", userHint: "页面需要扫码登录" },
+  });
+  assert.ok(pausedRep);
+  assert.equal(pausedRep.ok, false);
+  assert.equal(pausedRep.paused, true);
+  assert.equal(pausedRep.factKind, "work_failed");
+  assert.equal(pausedRep.shouldSpeak, true);
+  assert.equal(pausedRep.emotion, "neutral");
+  assert.match(pausedRep.spokenLine, /扫码登录/);
+  assert.match(pausedRep.factWhat, /已暂停\/未完成/);
+
+  const bareFailRep = buildMiniSkydiveOutcomeReport("点击提交按钮", {
+    ok: false,
+    status: "error",
+    summary: "目标窗口没有响应",
+    elapsedMs: 2100,
+  });
+  assert.ok(bareFailRep);
+  assert.equal(bareFailRep.shouldSpeak, true);
+  assert.match(bareFailRep.spokenLine, /^刚才的操作停下了：/);
+
+  const quickOkRep = buildMiniSkydiveOutcomeReport("打开浏览器", {
+    ok: true,
+    status: "completed",
+    stepsCount: 2,
+    summary: "桌面操作已完成",
+    elapsedMs: 3200,
+  });
+  assert.ok(quickOkRep);
+  assert.equal(quickOkRep.ok, true);
+  assert.equal(quickOkRep.factKind, "work_done");
+  assert.equal(quickOkRep.shouldSpeak, false);
+
+  const abortedRep = buildMiniSkydiveOutcomeReport("取消测试", {
+    ok: false,
+    aborted: true,
+    summary: "已中止桌面操作",
+    elapsedMs: 500,
+  });
+  assert.equal(abortedRep, null);
+
+  const longText = "第一句已经讲清原因。第二句补充一个操作建议。第三句非常非常长用来验证按句号截断而不是在词中间生硬截断。";
+  const cut = trimAtSentenceBoundary(longText, 30);
+  assert.equal(cut, "第一句已经讲清原因。第二句补充一个操作建议。");
 });

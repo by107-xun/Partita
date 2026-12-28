@@ -208,3 +208,15 @@ export function evaluateAmbientGate(params: {
   }
   return { action: "pass_judges", mode: "solo", reason: "独处常规双闸判别", preferQuietReply: false };
 }
+
+export const QUIET_OFFICE_SKIP_HINT_COOLDOWN_MS = 15_000;
+
+export function buildQuietOfficeSkipHint(ambReason: string, petName: string): string {
+  const name = (petName || "Partita").trim() || "Partita";
+  const shortReason = (ambReason || "办公/上课静默")
+    .replace(/^用户手动开启/, "")
+    .replace(/^当前在/, "")
+    .trim()
+    .slice(0, 18);
+  return `静默模式（${shortReason}），叫「${name}」或按住说话`;
+}

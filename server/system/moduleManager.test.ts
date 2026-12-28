@@ -51,15 +51,15 @@ test("模块中心：开关连接模块与应用预设实时更新隐藏导航�
 });
 
 test("模块中心：GitHub Releases 地址拼接与镜像前缀生效", () => {
-  updateModuleMirrorConfig({ githubRepo: "by107-xun/soul-link", releaseTag: "v0.1.0", mirrorPrefix: "" });
+  updateModuleMirrorConfig({ githubRepo: "by107-xun/partita", releaseTag: "v0.1.0", mirrorPrefix: "" });
   assert.equal(
     buildGitHubReleaseAssetUrl("helper-dsh"),
-    "https://github.com/by107-xun/soul-link/releases/download/v0.1.0/helper-dsh-v0.1.0-win-x64.partita-mod.zip",
+    "https://github.com/by107-xun/partita/releases/download/v0.1.0/helper-dsh-v0.1.0-win-x64.partita-mod.zip",
   );
   updateModuleMirrorConfig({ mirrorPrefix: "https://gh-proxy.example/" });
   assert.equal(
     buildGitHubReleaseAssetUrl("helper-dsh"),
-    "https://gh-proxy.example/https://github.com/by107-xun/soul-link/releases/download/v0.1.0/helper-dsh-v0.1.0-win-x64.partita-mod.zip",
+    "https://gh-proxy.example/https://github.com/by107-xun/partita/releases/download/v0.1.0/helper-dsh-v0.1.0-win-x64.partita-mod.zip",
   );
   updateModuleMirrorConfig({ mirrorPrefix: "" });
   assert.equal(loadModuleConfig().mirrorPrefix, "");
@@ -121,7 +121,7 @@ test("模块中心：语义版本对比、首启向导状态持久化与 GitHub 
     status: 200,
     json: async () => ({
       tag_name: "v9.9.0",
-      html_url: "https://github.com/by107-xun/soul-link/releases/tag/v9.9.0",
+      html_url: "https://github.com/by107-xun/partita/releases/tag/v9.9.0",
       published_at: "2027-01-01T00:00:00Z",
       name: "Partita v9.9.0 未来更新测试",
     }),

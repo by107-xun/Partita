@@ -13,7 +13,7 @@ const rootPkg = JSON.parse(fs.readFileSync(path.join(REPO, "package.json"), "utf
 const VERSION = String(rootPkg.version || "0.1.0");
 
 const onlyArg = process.argv.find((a) => a.startsWith("--only="))?.split("=")[1] || "";
-const repoArg = process.argv.find((a) => a.startsWith("--repo="))?.split("=")[1] || "by107-xun/soul-link";
+const repoArg = process.argv.find((a) => a.startsWith("--repo="))?.split("=")[1] || "by107-xun/partita";
 const tagArg = process.argv.find((a) => a.startsWith("--tag="))?.split("=")[1] || `v${VERSION}`;
 const allowTagMismatch = process.argv.includes("--allow-tag-mismatch");
 if (!allowTagMismatch && tagArg !== `v${VERSION}`) {

@@ -199,7 +199,7 @@ function spawnHiddenWinDaemon(cmd: string, args: string[], cwd: string): Promise
   });
 }
 let activeFastGui: { goal: string; startedAt: number; abort: AbortController } | null = null;
-let lastFastGui: { goal: string; atMs: number; active: boolean; summary?: string } | null = null;
+let lastFastGui: { goal: string; atMs: number; active: boolean; ok?: boolean; paused?: boolean; summary?: string } | null = null;
 let fastGuiAckStreak = 0;
 let lastFastGuiAckAt = 0;
 
@@ -235,7 +235,7 @@ export function activeMiniSkydiveFastGuiGoal(): string {
 export function recentMiniSkydiveJob(
   now = Date.now(),
   windowMs = 3 * 60_000,
-): { active: boolean; goal: string; atMs: number; summary?: string } | null {
+): { active: boolean; goal: string; atMs: number; ok?: boolean; paused?: boolean; summary?: string } | null {
   if (activeFastGui) {
     return { active: true, goal: activeFastGui.goal, atMs: activeFastGui.startedAt };
   }
@@ -650,6 +650,84 @@ export async function setMiniSkydiveDeviceTarget(
   }
 }
 
+export interface MiniSkydiveOutcomeReport {
+  ok: boolean;
+  paused: boolean;
+  statusLabel: string;
+  stepText: string;
+  factKind: "work_done" | "work_failed";
+  factWhat: string;
+  shouldSpeak: boolean;
+  spokenLine: string;
+  emotion: "happy" | "neutral";
+}
+
+export function trimAtSentenceBoundary(text: string, maxChars: number): string {
+  const clean = String(text || "").replace(/\s+/g, " ").trim();
+  if (!clean || clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars);
+  const minCut = Math.floor(maxChars * 0.45);
+  let cut = -1;
+  for (let i = slice.length - 1; i >= minCut; i--) {
+    if ("。！？!?；;".includes(slice[i])) {
+      cut = i + 1;
+      break;
+    }
+  }
+  if (cut > 0) return slice.slice(0, cut).trim();
+  return `${slice.slice(0, Math.max(1, maxChars - 1)).trim()}…`;
+}
+
+export function buildMiniSkydiveOutcomeReport(
+  goal: string,
+  done: MiniSkydiveFastGuiDoneInfo,
+): MiniSkydiveOutcomeReport | null {
+  if (done.aborted) return null;
+  const paused = Boolean(
+    done.paused
+    || done.block?.blocked
+    || (!done.ok && /paused/i.test(String(done.status || ""))),
+  );
+  const ok = Boolean(done.ok && !paused);
+  const sec = (done.elapsedMs / 1000).toFixed(1);
+  const stepTag = done.stepsCount ? `${done.stepsCount}步·` : "";
+  const statusLabel = ok
+    ? `MiniSkydive 已完成（${stepTag}${sec}s）`
+    : paused
+      ? `MiniSkydive 已暂停（${stepTag}${sec}s）`
+      : `MiniSkydive 提示（${sec}s）`;
+  const detail = ok
+    ? (done.sayText || done.summary || "桌面操作已完成").trim()
+    : (done.sayText || done.block?.userHint || done.summary || "操作已暂停，需要你确认或接手").trim();
+  const goalShort = String(goal || "").trim().slice(0, 48);
+  const stepText = `${statusLabel}：${detail.slice(0, 56)}`;
+  const factKind: "work_done" | "work_failed" = ok ? "work_done" : "work_failed";
+  const factWhat = ok
+    ? `视觉操作已完成（${goalShort}）：${trimAtSentenceBoundary(detail, 80)}`
+    : `视觉操作已暂停/未完成（${goalShort}）：${trimAtSentenceBoundary(detail, 120)}`;
+  const shouldSpeak = !ok || Boolean(done.sayText?.trim()) || (done.stepsCount ?? 0) >= 5 || done.elapsedMs >= 18_000;
+  let spokenLine = "";
+  if (shouldSpeak) {
+    const body = trimAtSentenceBoundary(detail, 150);
+    if (!ok && !/(?:停下|暂停|没能|不能|无法|失败|拒绝|需要你|拦截|锁屏|登录|验证码|接手|接管|照做)/.test(body)) {
+      spokenLine = trimAtSentenceBoundary(`刚才的操作停下了：${body}`, 155);
+    } else {
+      spokenLine = body;
+    }
+  }
+  return {
+    ok,
+    paused,
+    statusLabel,
+    stepText,
+    factKind,
+    factWhat,
+    shouldSpeak,
+    spokenLine,
+    emotion: ok ? "happy" : "neutral",
+  };
+}
+
 export function buildMiniSkydivePhoneHandoffText(
   goal: string,
   done: MiniSkydiveFastGuiDoneInfo,
@@ -717,8 +795,8 @@ export function extractMiniSkydiveRunOutcome(j: Record<string, unknown>): {
     String(j.final_text ?? j.reply ?? j.summary ?? j.message ?? "").trim(),
   );
   const sayText = (lastSay || directText).slice(0, 240);
-  const paused = status === "paused" || (reflCompleted === false && status !== "completed");
-  const ok = status === "completed" || (reflCompleted === true && status !== "stopped" && status !== "error");
+  const paused = status === "paused" || reflCompleted === false;
+  const ok = !paused && (status === "completed" || status === "done" || (reflCompleted === true && status !== "stopped" && status !== "error"));
 
   let summary = sayText || lastDone || "";
   if (!summary && paused && reflPlan) {
@@ -876,7 +954,7 @@ export async function dispatchMiniSkydiveFastGui(params: {
       if (activeFastGui === job) activeFastGui = null;
       const elapsedMs = Date.now() - startedAt;
       if (!r.ok) {
-        lastFastGui = { goal: params.goal, atMs: Date.now(), active: false, summary: `HTTP ${r.status}` };
+        lastFastGui = { goal: params.goal, atMs: Date.now(), active: false, ok: false, paused: false, summary: `HTTP ${r.status}` };
         params.onDone?.({ ok: false, status: `http_${r.status}`, summary: `MiniSkydive 返回 HTTP ${r.status}`, elapsedMs });
         return;
       }
@@ -894,7 +972,7 @@ export async function dispatchMiniSkydiveFastGui(params: {
       const snapshotPath = block.blocked && fetchImpl === fetch
         ? await saveMiniSkydiveBlockSnapshot(block.kind, cfg.daemonPort, fetchImpl)
         : undefined;
-      lastFastGui = { goal: params.goal, atMs: Date.now(), active: false, summary: outcome.summary };
+      lastFastGui = { goal: params.goal, atMs: Date.now(), active: false, ok: outcome.ok, paused: outcome.paused || block.blocked, summary: outcome.summary };
       params.onDone?.({
         ok: outcome.ok,
         status: outcome.status,
@@ -915,7 +993,7 @@ export async function dispatchMiniSkydiveFastGui(params: {
       const elapsedMs = Date.now() - startedAt;
       const aborted = abort.signal.aborted;
       const summary = aborted ? "已中止桌面操作" : `执行异常：${e instanceof Error ? e.message : String(e)}`;
-      lastFastGui = { goal: params.goal, atMs: Date.now(), active: false, summary };
+      lastFastGui = { goal: params.goal, atMs: Date.now(), active: false, ok: false, paused: false, summary };
       params.onDone?.({
         ok: false,
         aborted,

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { parseVoiceControlIntent } from "../voiceSettings";
 import { parseSystemToolIntent } from "../desktopGuide/systemToolIntent";
 import {
+  buildQuietOfficeSkipHint,
   classifyNameCall,
   evaluateAmbientGate,
   resolveAmbientVoiceMode,
@@ -136,4 +137,9 @@ test("🧭 Voice V2 统一多挂起仲裁 + 急停安全分流 + 模糊工具互
 
   assert.equal(parseVoiceControlIntent("进入办公安静模式")?.kind, "ambient_mode");
   assert.equal(parseVoiceControlIntent("恢复自动一直听")?.kind, "ambient_mode");
+
+  const hint = buildQuietOfficeSkipHint("课表显示正在上课", "Partita");
+  assert.equal(hint, "静默模式（课表显示正在上课），叫「Partita」或按住说话");
+  const manualHint = buildQuietOfficeSkipHint("用户手动开启办公安静模式", "小帕");
+  assert.equal(manualHint, "静默模式（办公安静模式），叫「小帕」或按住说话");
 });

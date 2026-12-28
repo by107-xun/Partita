@@ -336,7 +336,12 @@ function connect() {
         if (replyFadeTimer) { clearTimeout(replyFadeTimer); replyFadeTimer = undefined; }
         if (thinking.value) { thinking.value = false; status.value = "说话中…"; }
         markActive();
-        reply.value += msg.payload.text;
+        if (msg.payload.replace) {
+          reply.value = msg.payload.text;
+          replySticker.value = "";
+        } else {
+          reply.value += msg.payload.text;
+        }
         scrollToBottom();
       } else {
         thinking.value = false;
@@ -582,6 +587,12 @@ function connect() {
         if (status.value === "思考中…") status.value = "";
         if (replyFadeTimer) clearTimeout(replyFadeTimer);
         replyFadeTimer = window.setTimeout(() => { if (!reply.value) userSaid.value = ""; }, 2500);
+      }
+      const skipReason = msg.payload?.reason?.trim();
+      if (skipReason && !thinking.value && !speaking.value) {
+        status.value = skipReason;
+        if (sysClearTimer) clearTimeout(sysClearTimer);
+        sysClearTimer = window.setTimeout(() => { if (status.value === skipReason) status.value = ""; }, 4200);
       }
     } else if (msg.type === "work_step") {
       if (thinking.value && msg.payload.text) {
@@ -1441,6 +1452,8 @@ const {
 
 const squish = ref(false);
 let pokeTimer: number | undefined;
+let deferredPokeStay = 0;
+let deferredPokeAt = 0;
 let replyFadeTimer: number | undefined;
 let sysClearTimer: number | undefined;
 let bubbleLockUntil = 0;
@@ -1453,7 +1466,16 @@ function showBubble(text: string, stay = 2600, priority = false, sticker = "") {
   pokeSticker.value = sticker;
   if (priority) bubbleLockUntil = Date.now() + stay;
   if (pokeTimer) window.clearTimeout(pokeTimer);
-  pokeTimer = window.setTimeout(() => { pokeMsg.value = ""; pokeSticker.value = ""; }, stay);
+  if (priority && busyStatus.value) {
+    deferredPokeStay = stay;
+    deferredPokeAt = Date.now();
+    pokeTimer = window.setTimeout(() => {
+      pokeMsg.value = ""; pokeSticker.value = ""; deferredPokeStay = 0;
+    }, Math.max(stay, 12000));
+  } else {
+    deferredPokeStay = 0;
+    pokeTimer = window.setTimeout(() => { pokeMsg.value = ""; pokeSticker.value = ""; }, stay);
+  }
 }
 const pokeSticker = ref("");
 
@@ -2612,6 +2634,20 @@ watch(docked, (isDocked) => {
 const isCompactWin = computed(() => winCssH.value < 260 || cropLevel.value === "head");
 const bare = computed(() => !cursorOnCard.value && !docked.value);
 const busyStatus = computed(() => thinking.value || speaking.value || !!workNow.value || (!!status.value && status.value !== "在听你说～"));
+watch(busyStatus, (busy) => {
+  if (!busy && deferredPokeStay > 0 && (pokeMsg.value || pokeSticker.value)) {
+    const stay = deferredPokeStay;
+    const age = Date.now() - deferredPokeAt;
+    deferredPokeStay = 0;
+    if (pokeTimer) window.clearTimeout(pokeTimer);
+    if (age <= 12000) {
+      bubbleLockUntil = Date.now() + stay;
+      pokeTimer = window.setTimeout(() => { pokeMsg.value = ""; pokeSticker.value = ""; }, stay);
+    } else {
+      pokeMsg.value = ""; pokeSticker.value = "";
+    }
+  }
+});
 const gazeMode = computed(() => {
   if (thinking.value) return "thinking";
   if (speaking.value || mouthOpen.value > 0.05) return "focused";

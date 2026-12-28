@@ -9,10 +9,21 @@ import { send } from "../ws/hub";
 import { phoneTalk, talkToPhone } from "../state/phoneTalk";
 import type { ChatBox, ThreadBox, VoiceBox } from "./boxes";
 
-export function makeSpeak(ctx: { socket: WebSocket; voice: VoiceBox; chat: ChatBox; thread: ThreadBox }) {
-  const { socket, voice, chat, thread } = ctx;
+export function makeSpeak(ctx: {
+  socket: WebSocket;
+  voice: VoiceBox;
+  chat: ChatBox;
+  thread: ThreadBox;
+  ttsOverride?: (rawText: string, allowInterjection: boolean, emotion?: EmotionKey) => boolean;
+  persistOverride?: (runtime: ConversationRuntime) => void;
+}) {
+  const { socket, voice, chat, thread, ttsOverride, persistOverride } = ctx;
 
   function persistConvo(runtime: ConversationRuntime = thread.conversationRuntime): void {
+    if (persistOverride) {
+      persistOverride(runtime);
+      return;
+    }
     try {
       const turns = runtime.history.slice(1)
         .filter((m) => m.role === "user" || m.role === "assistant")
@@ -159,17 +170,47 @@ export function makeSpeak(ctx: { socket: WebSocket; voice: VoiceBox; chat: ChatB
     return true;
   }
 
-  function quickReply(line: string) {
+  function emitQuickReplyNow(line: string, opts?: { emotion?: EmotionKey; replace?: boolean }) {
     if (chat.mutedGen === chat.genId) chat.genId++;
+    const emotion: EmotionKey = opts?.emotion ?? "happy";
+    const replace = opts?.replace !== false;
     console.log(`[开口] ${line}`);
-    send(socket, { type: "assistant_chunk", payload: { text: line, done: false } });
+    send(socket, { type: "assistant_chunk", payload: { text: line, done: false, ...(replace ? { replace: true } : {}) } });
     send(socket, { type: "assistant_chunk", payload: { text: "", done: true } });
-    send(socket, { type: "emotion", payload: { emotion: "happy", intensity: 0.5, mix: { happy: 0.5, neutral: 0.5 } } });
-    enqueueTTS(line, true);
+    send(socket, {
+      type: "emotion",
+      payload: {
+        emotion,
+        intensity: emotion === "neutral" ? 0.45 : 0.5,
+        mix: emotion === "neutral" ? { neutral: 1 } : { [emotion]: 0.5, neutral: 0.5 },
+      },
+    });
+    if (ttsOverride) ttsOverride(line, true, emotion);
+    else enqueueTTS(line, true, emotion);
     thread.conversationRuntime.history.push({ role: "assistant", content: line });
     pushTurn("我", line);
     persistConvo();
   }
 
-  return { enqueuePiece, flushTtsCarry, enqueueTTS, pushTurn, dropLastTurn, persistConvo, quickReply };
+  function quickReply(line: string, opts?: { emotion?: EmotionKey; replace?: boolean }) {
+    const clean = String(line || "").trim();
+    if (!clean) return;
+    if (chat.replying) {
+      chat.pendingQuickReplies.push({ line: clean, emotion: opts?.emotion, replace: opts?.replace ?? true });
+      if (chat.pendingQuickReplies.length > 3) chat.pendingQuickReplies.shift();
+      console.log(`[开口·排队] 主回复尚未完成，稍后播报：${clean.slice(0, 60)}`);
+      return;
+    }
+    emitQuickReplyNow(clean, opts);
+  }
+
+  function flushPendingQuickReplies() {
+    if (chat.replying || !chat.pendingQuickReplies.length) return;
+    const batch = chat.pendingQuickReplies.splice(0);
+    for (const item of batch) {
+      emitQuickReplyNow(item.line, { emotion: item.emotion, replace: item.replace });
+    }
+  }
+
+  return { enqueuePiece, flushTtsCarry, enqueueTTS, pushTurn, dropLastTurn, persistConvo, quickReply, flushPendingQuickReplies };
 }

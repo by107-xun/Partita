@@ -100,6 +100,7 @@ import { currentTermStart, timetable } from "../schedule/store";
 import { cancelWorkTask, listWorkTasks, runningWorkTasks } from "../work";
 import {
   activeMiniSkydiveFastGuiGoal,
+  buildMiniSkydiveOutcomeReport,
   buildMiniSkydivePhoneHandoffText,
   emergencyStopMiniSkydive,
   isMiniSkydiveDshEnabled,
@@ -264,8 +265,8 @@ import { applyPostReplyExpressionAndEffects } from "./chatPostReply";
 
 export type { ActionDecisionLog, TurnExtras };
 
-export function makeChat(ctx: { socket: WebSocket; voice: VoiceBox; chat: ChatBox; thread: ThreadBox; ident: IdentBox; repeatTimes: ReturnType<typeof makeUpkeep>["repeatTimes"]; compactHistory: ReturnType<typeof makeUpkeep>["compactHistory"]; persistConvo: ReturnType<typeof makeSpeak>["persistConvo"]; enqueueTTS: ReturnType<typeof makeSpeak>["enqueueTTS"]; flushTtsCarry: ReturnType<typeof makeSpeak>["flushTtsCarry"]; pushTurn: ReturnType<typeof makeSpeak>["pushTurn"]; learnFromOwner: ReturnType<typeof makeMemoryExtract>["learnFromOwner"]; transitionRuntimeState: ReturnType<typeof makeInterrupt>["transitionRuntimeState"]; replaceConversationOngoing: (runtime: ConversationRuntime, key: string, label: string, target: string, source: string, nowMs: number) => void; applyRuntimeStateEvent: <TType extends RuntimeStateEventType>(runtime: ConversationRuntime, type: TType, payload: RuntimeStateEventPayloadMap[TType], source: RuntimeEventSource, nowMs: number) => boolean; floor: ConversationFloor; persistProactiveRhythm: () => void; primeFocusFromUserText: (text: string) => void; observeBehavior: (runtime: ConversationRuntime, trigger: string, nowMs?: number) => void; dispatchBehaviorTakeover: (runtime: ConversationRuntime, trigger: string, nowMs?: number) => void; refreshFactNote: (history: ChatMessage[], userText: string, busy: boolean) => void; workBusy: () => boolean; retractBeforeProactive: (history: ChatMessage[], busy: boolean) => void; applyGivenImage: (img: GivenImage, said: string) => Promise<string>; applyGivenFile: (f: GivenFile, said: string) => Promise<string>; expirePending: () => void; routeJobHint: () => string; currentPending: () => Pending | null; applyWorkDecision: (d: WorkDecision, runtime: ConversationRuntime, userText?: string, hasImage?: boolean, forcedPending?: Pending) => Promise<string>; pendingAsk: (p: Pending | null) => { name: string; input: string; } | null; retractEmptyPromise: (history: ChatMessage[], what: string) => void; recentEnough: (e: { created_at: string; }) => boolean; CONTEXT_ROLLOUT_MODE: ContextRolloutMode; capabilityLine: () => string; buildSystemPrompt: (name: string) => string; ENV_FACT_BOUNDARY: string; judgeEmotionMix: (text: string, actions?: { name: string; triggers?: string[]; }[]) => Promise<{ mix: Record<string, number>; dominant: string; action?: string; }>; actionCooldownMs: () => number; pushActionLog: (log: Omit<ActionDecisionLog, "id" | "at">) => void; PENDING_FRESH_MS: number; ongoingProvider: OngoingProvider; setPending: (p: Pending | null) => void }) {
-  const { socket, voice, chat, thread, ident, repeatTimes, compactHistory, persistConvo, enqueueTTS, flushTtsCarry, pushTurn, learnFromOwner, transitionRuntimeState, replaceConversationOngoing, applyRuntimeStateEvent, floor, persistProactiveRhythm, primeFocusFromUserText, observeBehavior, dispatchBehaviorTakeover, refreshFactNote, workBusy, retractBeforeProactive, applyGivenImage, applyGivenFile, expirePending, routeJobHint, currentPending, applyWorkDecision, pendingAsk, retractEmptyPromise, recentEnough, CONTEXT_ROLLOUT_MODE, capabilityLine, buildSystemPrompt, ENV_FACT_BOUNDARY, judgeEmotionMix, actionCooldownMs, pushActionLog, PENDING_FRESH_MS, ongoingProvider, setPending } = ctx;
+export function makeChat(ctx: { socket: WebSocket; voice: VoiceBox; chat: ChatBox; thread: ThreadBox; ident: IdentBox; repeatTimes: ReturnType<typeof makeUpkeep>["repeatTimes"]; compactHistory: ReturnType<typeof makeUpkeep>["compactHistory"]; persistConvo: ReturnType<typeof makeSpeak>["persistConvo"]; enqueueTTS: ReturnType<typeof makeSpeak>["enqueueTTS"]; flushTtsCarry: ReturnType<typeof makeSpeak>["flushTtsCarry"]; pushTurn: ReturnType<typeof makeSpeak>["pushTurn"]; quickReply: ReturnType<typeof makeSpeak>["quickReply"]; flushPendingQuickReplies: ReturnType<typeof makeSpeak>["flushPendingQuickReplies"]; learnFromOwner: ReturnType<typeof makeMemoryExtract>["learnFromOwner"]; transitionRuntimeState: ReturnType<typeof makeInterrupt>["transitionRuntimeState"]; replaceConversationOngoing: (runtime: ConversationRuntime, key: string, label: string, target: string, source: string, nowMs: number) => void; applyRuntimeStateEvent: <TType extends RuntimeStateEventType>(runtime: ConversationRuntime, type: TType, payload: RuntimeStateEventPayloadMap[TType], source: RuntimeEventSource, nowMs: number) => boolean; floor: ConversationFloor; persistProactiveRhythm: () => void; primeFocusFromUserText: (text: string) => void; observeBehavior: (runtime: ConversationRuntime, trigger: string, nowMs?: number) => void; dispatchBehaviorTakeover: (runtime: ConversationRuntime, trigger: string, nowMs?: number) => void; refreshFactNote: (history: ChatMessage[], userText: string, busy: boolean) => void; workBusy: () => boolean; retractBeforeProactive: (history: ChatMessage[], busy: boolean) => void; applyGivenImage: (img: GivenImage, said: string) => Promise<string>; applyGivenFile: (f: GivenFile, said: string) => Promise<string>; expirePending: () => void; routeJobHint: () => string; currentPending: () => Pending | null; applyWorkDecision: (d: WorkDecision, runtime: ConversationRuntime, userText?: string, hasImage?: boolean, forcedPending?: Pending) => Promise<string>; pendingAsk: (p: Pending | null) => { name: string; input: string; } | null; retractEmptyPromise: (history: ChatMessage[], what: string) => void; recentEnough: (e: { created_at: string; }) => boolean; CONTEXT_ROLLOUT_MODE: ContextRolloutMode; capabilityLine: () => string; buildSystemPrompt: (name: string) => string; ENV_FACT_BOUNDARY: string; judgeEmotionMix: (text: string, actions?: { name: string; triggers?: string[]; }[]) => Promise<{ mix: Record<string, number>; dominant: string; action?: string; }>; actionCooldownMs: () => number; pushActionLog: (log: Omit<ActionDecisionLog, "id" | "at">) => void; PENDING_FRESH_MS: number; ongoingProvider: OngoingProvider; setPending: (p: Pending | null) => void }) {
+  const { socket, voice, chat, thread, ident, repeatTimes, compactHistory, persistConvo, enqueueTTS, flushTtsCarry, pushTurn, quickReply, flushPendingQuickReplies, learnFromOwner, transitionRuntimeState, replaceConversationOngoing, applyRuntimeStateEvent, floor, persistProactiveRhythm, primeFocusFromUserText, observeBehavior, dispatchBehaviorTakeover, refreshFactNote, workBusy, retractBeforeProactive, applyGivenImage, applyGivenFile, expirePending, routeJobHint, currentPending, applyWorkDecision, pendingAsk, retractEmptyPromise, recentEnough, CONTEXT_ROLLOUT_MODE, capabilityLine, buildSystemPrompt, ENV_FACT_BOUNDARY, judgeEmotionMix, actionCooldownMs, pushActionLog, PENDING_FRESH_MS, ongoingProvider, setPending } = ctx;
 
   let pendingSystemTool: PendingSystemToolChoice | null = null;
   let pendingGameTeammate: {
@@ -1438,34 +1439,39 @@ export function makeChat(ctx: { socket: WebSocket; voice: VoiceBox; chat: ChatBo
               },
               onFastGuiDone: (res) => {
                 updateActionSessionStatus(res.aborted ? "interrupted" : "done");
+                const guiGoal = runCap.kind === "skydive_fast_gui" ? runCap.goal : runCap.label;
+                const report = buildMiniSkydiveOutcomeReport(guiGoal, res);
                 if (runCap.kind === "skydive_fast_gui") {
-                  recordFact(res.ok ? "work_done" : "work_failed", `视觉操作（${runCap.goal.slice(0, 60)}）`, res.ok);
-                  dismissMatchingPromises(runCap.goal);
+                  if (report) {
+                    recordFact(report.factKind, report.factWhat, report.ok);
+                  } else {
+                    recordFact(res.ok ? "work_done" : "work_failed", `视觉操作（${guiGoal.slice(0, 60)}）`, res.ok);
+                  }
+                  dismissMatchingPromises(guiGoal);
                   if (!res.aborted) {
-                    const handoff = buildMiniSkydivePhoneHandoffText(runCap.goal, res);
+                    const handoff = buildMiniSkydivePhoneHandoffText(guiGoal, res);
                     if (handoff) {
                       pushPhoneNotice(handoff.body, handoff.title, undefined, { kind: "ask_decision" });
                     }
                   }
                 }
-                if (res.aborted) return;
-                const sec = (res.elapsedMs / 1000).toFixed(1);
-                const stepTag = res.stepsCount ? `${res.stepsCount}步·` : "";
-                const statusLabel = res.ok ? `MiniSkydive 已完成（${stepTag}${sec}s）` : res.paused ? `MiniSkydive 已暂停（${stepTag}${sec}s）` : `MiniSkydive 提示（${sec}s）`;
+                if (!report) return;
                 broadcast({
                   type: "work_step",
-                  payload: { text: `${statusLabel}：${res.summary.slice(0, 56)}` },
+                  payload: { text: report.stepText },
                 });
-                const needVoiceReport = !res.ok || Boolean(res.paused) || (res.stepsCount ?? 0) >= 5 || res.elapsedMs >= 18_000;
-                const notice = (res.sayText || (!res.ok ? res.summary : "")).trim();
-                if (notice) {
-                  broadcast({
-                    type: "idle_thought",
-                    payload: { text: notice.slice(0, 140), emotion: res.ok ? "happy" : "neutral" },
+                if (report.shouldSpeak && report.spokenLine) {
+                  quickReply(report.spokenLine, { emotion: report.emotion, replace: true });
+                  archiveMessage("assistant", report.spokenLine, {
+                    emotion: report.emotion,
+                    meta: {
+                      source: "miniskydive_report",
+                      goal: guiGoal.slice(0, 80),
+                      ok: report.ok,
+                      paused: report.paused,
+                      blockKind: res.block?.kind || "none",
+                    },
                   });
-                  if (needVoiceReport && !chat.replying && ttsReady() && !(talkToPhone() && phoneTalk.silent)) {
-                    enqueueTTS(notice.slice(0, 90), true);
-                  }
                 }
               },
             });
@@ -2816,7 +2822,10 @@ export function makeChat(ctx: { socket: WebSocket; voice: VoiceBox; chat: ChatBo
       send(socket, { type: "assistant_chunk", payload: { text: "", done: true } });
     } finally {
       if (fillerHandle) { fillerHandle.cancel(); fillerHandle = null; }
-      if (myGen === chat.genId) chat.replying = false;
+      if (myGen === chat.genId) {
+        chat.replying = false;
+        flushPendingQuickReplies();
+      }
       if (runtime.activeRequestGeneration === requestGeneration) {
         const nowMs = Date.now();
         ongoingProvider.remove(runtime.key, requestOngoingKey);

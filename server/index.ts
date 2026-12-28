@@ -134,7 +134,7 @@ import { casualCallNow, meetingSceneSourceNow, onLoopbackSocket, screenrecOfferF
 import { isMeetingPiece } from "./screenrec/logic";
 import { loopInjection, runReadLoop } from "./readLoop";
 import { callMcpCapability, installMcpServer, mcpCapabilities, reloadMcpServers, setMcpToolTrust, type McpCapability } from "./mcp/McpRegistry";
-import { bootMiniSkydiveIfEnabled, buildMiniSkydivePhoneHandoffText, dispatchMiniSkydiveFastGui, emergencyStopMiniSkydive, isMiniSkydiveDshEnabled, killManagedMiniSkydiveDaemonSync, recentMiniSkydiveJob } from "./devices/miniSkydiveBridge";
+import { bootMiniSkydiveIfEnabled, buildMiniSkydiveOutcomeReport, buildMiniSkydivePhoneHandoffText, dispatchMiniSkydiveFastGui, emergencyStopMiniSkydive, isMiniSkydiveDshEnabled, killManagedMiniSkydiveDaemonSync, recentMiniSkydiveJob } from "./devices/miniSkydiveBridge";
 import { isConnectionModuleEnabled, onModuleConfigChanged } from "./system/moduleManager";
 import { registerShutdownHook, runGracefulShutdown } from "./system/shutdown";
 import { detectDesktopLocked, isDesktopProvablyActiveFromEnv } from "./devices/desktopLock";
@@ -719,7 +719,13 @@ function routeJobHint(): string {
   const sessHint = formatActionSessionHint(now);
   const showSess = sessHint && (!gui || !sessHint.includes("[cap.skydive]"));
   return [
-    gui ? `桌面视觉操控（MiniSkydive）${gui.active ? "正在执行" : "刚刚执行"}：「${gui.goal.slice(0, 100)}」${gui.summary ? `（${gui.summary.slice(0, 60)}）` : ""}` : "",
+    gui
+      ? gui.active
+        ? `桌面视觉操控（MiniSkydive）正在执行：「${gui.goal.slice(0, 100)}」`
+        : gui.paused || gui.ok === false
+          ? `桌面视觉操控（MiniSkydive）刚刚暂停/未完成：「${gui.goal.slice(0, 100)}」${gui.summary ? `（原因：${gui.summary.slice(0, 140)}；不要假装已完成，也不要在条件未变时盲目重复答应）` : ""}`
+          : `桌面视觉操控（MiniSkydive）刚刚完成：「${gui.goal.slice(0, 100)}」${gui.summary ? `（${gui.summary.slice(0, 100)}）` : ""}`
+      : "",
     showSess ? sessHint : "",
     open ? `手上：${open.goal.slice(0, 120)}${open.did ? `（做过：${open.did.slice(0, 120)}）` : ""}${open.done ? "，刚收场" : ""}` : "",
     last ? `上一件：${last.name}｜${last.input.slice(0, 120)}（${last.ok ? "成了" : "没成"}）` : "",
@@ -2367,25 +2373,39 @@ async function applyWorkDecisionInner(d: WorkDecision, runtime: ConversationRunt
       },
       onDone: (done) => {
         updateActionSessionStatus(done.aborted ? "interrupted" : "done");
-        if (done.aborted) return;
-        const sec = (done.elapsedMs / 1000).toFixed(1);
-        const stepTag = done.stepsCount ? `${done.stepsCount}步·` : "";
-        const statusLabel = done.ok ? `MiniSkydive 已完成（${stepTag}${sec}s）` : done.paused ? `MiniSkydive 已暂停（${stepTag}${sec}s）` : `MiniSkydive 提示（${sec}s）`;
+        const report = buildMiniSkydiveOutcomeReport(d.goal, done);
+        if (report) {
+          recordFact(report.factKind, report.factWhat, report.ok);
+        } else {
+          recordFact(done.ok ? "work_done" : "work_failed", `视觉操作（${d.goal.slice(0, 60)}）`, done.ok);
+        }
+        dismissMatchingPromises(d.goal);
+        if (!report) return;
         broadcast({
           type: "work_step",
           payload: {
-            text: `${statusLabel}：${done.summary.slice(0, 56)}`,
+            text: report.stepText,
           },
         });
         const handoff = buildMiniSkydivePhoneHandoffText(d.goal, done);
         if (handoff) {
           pushPhoneNotice(handoff.body, handoff.title, undefined, { kind: "ask_decision" });
         }
-        const notice = (done.sayText || (!done.ok ? done.summary : "")).trim();
-        if (notice) {
-          broadcast({
-            type: "idle_thought",
-            payload: { text: notice.slice(0, 140), emotion: done.ok ? "happy" : "neutral" },
+        if (report.shouldSpeak && report.spokenLine) {
+          if (clients.petSpeak) {
+            clients.petSpeak(report.spokenLine, { emotion: report.emotion, replace: true });
+          } else {
+            broadcast({ type: "system", payload: { text: report.spokenLine.slice(0, 90) } });
+          }
+          archiveMessage("assistant", report.spokenLine, {
+            emotion: report.emotion,
+            meta: {
+              source: "miniskydive_report",
+              goal: d.goal.slice(0, 80),
+              ok: report.ok,
+              paused: report.paused,
+              blockKind: done.block?.kind || "none",
+            },
           });
         }
       },
@@ -3866,11 +3886,11 @@ function onConnection(socket: WebSocket) {
   const thread = { conversationRuntime: conversationRuntimeStore.attach(ident.runtimeIdentity, initializeConversationRuntime) };
 
   observeBehavior(thread.conversationRuntime, "runtime_attached");
-  const { enqueuePiece, flushTtsCarry, enqueueTTS, pushTurn, dropLastTurn, persistConvo, quickReply } = makeSpeak({ socket, voice, chat, thread });
+  const { enqueuePiece, flushTtsCarry, enqueueTTS, pushTurn, dropLastTurn, persistConvo, quickReply, flushPendingQuickReplies } = makeSpeak({ socket, voice, chat, thread });
   const { transitionRuntimeState, bargeInIfReplying, maybeInterject } = makeInterrupt({ socket, voice, chat, thread, ident, enqueueTTS, workBusy, applyRuntimeStateEvent, observeBehavior, dispatchBehaviorTakeover });
   const { summaryMentions, scrubSummaryOnDelete, compactHistory, repeatTimes, forgetMemory } = makeUpkeep({ socket, chat, thread, persistConvo });
   const { extractMemory, learnFromOwner } = makeMemoryExtract({ socket, chat, thread, forgetMemory, ENV_FACT_BOUNDARY, backedGist, consolidate, setContinuityMode });
-  const { queueUserText, handleUserText } = makeChat({ socket, voice, chat, thread, ident, repeatTimes, compactHistory, persistConvo, enqueueTTS, flushTtsCarry, pushTurn, learnFromOwner, transitionRuntimeState, replaceConversationOngoing, applyRuntimeStateEvent, floor, persistProactiveRhythm, primeFocusFromUserText, observeBehavior, dispatchBehaviorTakeover, refreshFactNote, workBusy, retractBeforeProactive, applyGivenImage, applyGivenFile, expirePending, routeJobHint, currentPending, applyWorkDecision, pendingAsk, retractEmptyPromise, recentEnough, CONTEXT_ROLLOUT_MODE, capabilityLine, buildSystemPrompt, ENV_FACT_BOUNDARY, judgeEmotionMix, actionCooldownMs, pushActionLog, PENDING_FRESH_MS, ongoingProvider, setPending });
+  const { queueUserText, handleUserText } = makeChat({ socket, voice, chat, thread, ident, repeatTimes, compactHistory, persistConvo, enqueueTTS, flushTtsCarry, pushTurn, quickReply, flushPendingQuickReplies, learnFromOwner, transitionRuntimeState, replaceConversationOngoing, applyRuntimeStateEvent, floor, persistProactiveRhythm, primeFocusFromUserText, observeBehavior, dispatchBehaviorTakeover, refreshFactNote, workBusy, retractBeforeProactive, applyGivenImage, applyGivenFile, expirePending, routeJobHint, currentPending, applyWorkDecision, pendingAsk, retractEmptyPromise, recentEnough, CONTEXT_ROLLOUT_MODE, capabilityLine, buildSystemPrompt, ENV_FACT_BOUNDARY, judgeEmotionMix, actionCooldownMs, pushActionLog, PENDING_FRESH_MS, ongoingProvider, setPending });
   socketChatState.set(socket, chat);
   voice.ownerEmb = loadOwner();
   const { startProactiveTimer } = makeProactive({ socket, chat, queueUserText, consolidate, maybeGenerateInnerMoment, maybePushIdleVibe, proactiveSpeechPolicy, prewarmForGlance, glanceBeforeSpeaking, persistProactiveRhythm, recentEnough, ongoing: () => ongoingProvider.current(thread.conversationRuntime.key), ENV_FACT_BOUNDARY, setPending,

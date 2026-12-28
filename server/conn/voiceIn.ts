@@ -36,7 +36,7 @@ import { entryAt } from "../schedule/logic";
 import { currentTermStart, timetable } from "../schedule/store";
 import { currentWhere } from "../whereNow";
 import { resolveSemanticPlace } from "../whereSemantic";
-import { classifyNameCall, evaluateAmbientGate, resolveAmbientVoiceMode, ShortOtherSpeakerTracker } from "../voice/ambientPolicy";
+import { buildQuietOfficeSkipHint, classifyNameCall, evaluateAmbientGate, QUIET_OFFICE_SKIP_HINT_COOLDOWN_MS, resolveAmbientVoiceMode, ShortOtherSpeakerTracker } from "../voice/ambientPolicy";
 import { send } from "../ws/hub";
 import type { ChatBox, Guest, Stranger, VoiceBox } from "./boxes";
 import { EARS_KEEPALIVE, type makeEars } from "./ears";
@@ -295,6 +295,18 @@ export function makeVoiceIn(ctx: { socket: WebSocket; voice: VoiceBox; chat: Cha
       } else {
         if (isPcAmbient && !inGameNow() && (verifiedOwner || segPeak >= FAR_VOICE_RMS)) safeNotePcMic(text, verifiedOwner, speakerTag);
         console.log(`[一直听·${amb.mode}] ${ambDecision.reason}（${who}｜${amb.reason}）：${text.slice(0, 40)}`);
+      }
+      if (
+        amb.mode === "quiet_office"
+        && isOwner
+        && text.trim().length >= 3
+        && nowAmb - voice.lastQuietOfficeHintAt >= QUIET_OFFICE_SKIP_HINT_COOLDOWN_MS
+      ) {
+        voice.lastQuietOfficeHintAt = nowAmb;
+        send(socket, {
+          type: "listen_skipped",
+          payload: { mode: amb.mode, reason: buildQuietOfficeSkipHint(amb.reason, chat.currentName) },
+        });
       }
       return;
     }

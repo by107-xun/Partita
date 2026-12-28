@@ -20,6 +20,7 @@ export function makeChatBox() {
     lastAddedFactId: 0,
     currentName: "Partita",
     recentUserSaid: [] as { norm: string; ts: number }[],
+    pendingQuickReplies: [] as { line: string; emotion?: import("../tts").EmotionKey; replace?: boolean }[],
   };
 }
 export type ChatBox = ReturnType<typeof makeChatBox>;
@@ -105,6 +106,7 @@ export function makeVoiceBox() {
     trustedOwnerSession: false,
     onTrustedOwnerEmb: null as ((ev: Float32Array) => void) | null,
     lastVoiceEmotion: null as { code: string; label: string; raw: string; atMs: number } | null,
+    lastQuietOfficeHintAt: 0,
   };
 }
 export type VoiceBox = ReturnType<typeof makeVoiceBox>;

@@ -404,7 +404,10 @@ export interface WechatStatusView {
   };
 }
 export interface PetStickerMsg { type: "pet_sticker"; payload: { dataUrl: string; file?: string; meaning?: string } }
-export interface ListenSkippedMsg { type: "listen_skipped" }
+export interface ListenSkippedMsg {
+  type: "listen_skipped";
+  payload?: { mode?: string; reason?: string };
+}
 export interface WorkStepMsg { type: "work_step"; payload: { text: string } }
 export interface FileIndexView {
   ready: boolean; running: boolean; lookingImages: boolean;

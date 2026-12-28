@@ -271,7 +271,7 @@ export interface AvatarAssetMapEntry {
 
 export interface AssistantChunk {
   type: "assistant_chunk";
-  payload: { text: string; done: boolean };
+  payload: { text: string; done: boolean; replace?: boolean };
 }
 
 export interface AudioChunk {
