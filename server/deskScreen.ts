@@ -51,7 +51,8 @@ import { clients } from "./state/clients";
 import { appParts, getAppTimeZone } from "./timezone";
 import { closeTodo, openTodos, reopenTodo } from "./todos";
 import { readStickerFile } from "./wechat/stickers";
-import { readActiveAvatarImage, resolveActiveAvatar } from "./embodiment/activeAvatar";
+import { onActiveAvatarChange, readActiveAvatarImageForSync, resolveActiveAvatar } from "./embodiment/activeAvatar";
+import { requestDesktopPoseCaptureIfMissing } from "./phone/arSync";
 import { broadcastTodos } from "./ws/todoHandlers";
 
 let cachedDeskToken: string | null = null;
@@ -64,7 +65,28 @@ function invalidateDeskSnapshotCache(): void {
   cachedSnap = null;
 }
 
+function buildDeskAvatarPayload() {
+  try {
+    const info = resolveActiveAvatar();
+    const hasImage = Boolean(info.portraitPath || info.states.length > 0);
+    if (!hasImage && info.kind !== "sprite") {
+      requestDesktopPoseCaptureIfMissing(false);
+    }
+    return {
+      label: info.label,
+      kind: info.kind,
+      bodyForm: info.bodyForm,
+      versionHash: info.versionHash,
+      states: info.states,
+      hasImage,
+    };
+  } catch {
+    return null;
+  }
+}
+
 onDeskControlChange(() => invalidateDeskSnapshotCache());
+onActiveAvatarChange(() => invalidateDeskSnapshotCache());
 
 export function deskToken(): string {
   if (cachedDeskToken) return cachedDeskToken;
@@ -225,21 +247,7 @@ async function buildDeskSnapshotUncached() {
     return "夜渐深了，收尾后早点放松休息吧";
   })();
 
-  const avatar = (() => {
-    try {
-      const info = resolveActiveAvatar();
-      return {
-        label: info.label,
-        kind: info.kind,
-        bodyForm: info.bodyForm,
-        versionHash: info.versionHash,
-        states: info.states,
-        hasImage: Boolean(info.portraitPath || info.states.length > 0),
-      };
-    } catch {
-      return null;
-    }
-  })();
+  const avatar = buildDeskAvatarPayload();
 
   return {
     ok: true,
@@ -611,8 +619,12 @@ export async function handleDeskScreenHttpRequest(
       ...corsHeaders(req),
     });
     res.write(`event: control\ndata: ${JSON.stringify(getDeskControlState())}\n\n`);
+    res.write(`event: avatar\ndata: ${JSON.stringify(buildDeskAvatarPayload())}\n\n`);
     const unsub = onDeskControlChange((st) => {
       try { res.write(`event: control\ndata: ${JSON.stringify(st)}\n\n`); } catch {  }
+    });
+    const unsubAvatar = onActiveAvatarChange(() => {
+      try { res.write(`event: avatar\ndata: ${JSON.stringify(buildDeskAvatarPayload())}\n\n`); } catch {  }
     });
     const ka = setInterval(() => {
       try { res.write(": keepalive\n\n"); } catch {  }
@@ -621,6 +633,7 @@ export async function handleDeskScreenHttpRequest(
     req.on("close", () => {
       clearInterval(ka);
       unsub();
+      unsubAvatar();
     });
     return true;
   }
@@ -659,19 +672,24 @@ export async function handleDeskScreenHttpRequest(
     return true;
   }
 
-  if (pathname === "/api/desk/avatar" && req.method === "GET") {
+  if (pathname === "/api/desk/avatar" && (req.method === "GET" || req.method === "HEAD")) {
     const pose = (url.searchParams.get("pose") || "idle").trim();
-    const hit = readActiveAvatarImage(pose);
+    const hit = await readActiveAvatarImageForSync(pose, { allowLargeRaw: true });
     if (!hit) {
       sendJson(req, res, 404, { ok: false, error: "avatar_not_found" });
       return true;
     }
+    const cacheControl = url.searchParams.get("v")
+      ? "public, max-age=86400, immutable"
+      : "no-store";
     res.writeHead(200, {
       "Content-Type": hit.mime,
       "Content-Length": String(hit.buf.length),
-      "Cache-Control": "public, max-age=86400",
+      "Cache-Control": cacheControl,
+      ...corsHeaders(req),
     });
-    res.end(hit.buf);
+    if (req.method === "HEAD") res.end();
+    else res.end(hit.buf);
     return true;
   }
 

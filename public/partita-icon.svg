@@ -1,7 +1,81 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <rect width="64" height="64" rx="16" fill="#171923"/>
-  <circle cx="32" cy="32" r="20" stroke="#E5B97A" stroke-width="3.5"/>
-  <circle cx="25" cy="29" r="2.8" fill="#F5E6CC"/>
-  <circle cx="39" cy="29" r="2.8" fill="#F5E6CC"/>
-  <path d="M25 39c2.2 2.4 4.5 3.4 7 3.4s4.8-1 7-3.4" stroke="#E5B97A" stroke-width="3" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bg" cx="45%" cy="35%" r="72%">
+      <stop offset="0%" stop-color="#FCFBF7"/>
+      <stop offset="100%" stop-color="#ECE7DC"/>
+    </radialGradient>
+    <linearGradient id="fur" x1="25%" y1="15%" x2="75%" y2="90%">
+      <stop offset="0%" stop-color="#3A3C44"/>
+      <stop offset="55%" stop-color="#2C2E34"/>
+      <stop offset="100%" stop-color="#212328"/>
+    </linearGradient>
+    <linearGradient id="tailFur" x1="20%" y1="10%" x2="80%" y2="95%">
+      <stop offset="0%" stop-color="#383A42"/>
+      <stop offset="100%" stop-color="#22242A"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Clean warm ivory squircle for crisp contrast on both dark & light taskbars -->
+  <rect x="20" y="20" width="472" height="472" rx="118" fill="url(#bg)" stroke="#D9D3C5" stroke-width="8"/>
+
+  <!-- Soft contact shadow under the loaf cat -->
+  <ellipse cx="246" cy="406" rx="136" ry="20" fill="#18181C" fill-opacity="0.11"/>
+
+  <!-- Cute curved black tail rising behind right hip -->
+  <path
+    d="M 358 352 C 398 346, 434 314, 438 266 C 440 238, 424 218, 404 222 C 384 226, 384 252, 380 274 C 375 300, 356 312, 336 318 Z"
+    fill="url(#tailFur)"
+    stroke="#121216"
+    stroke-width="18"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Chubby black cat body & ears (faithful to by107 companion_cat) -->
+  <path
+    d="M 118 206
+       C 122 172, 138 130, 160 112
+       C 172 102, 186 106, 202 126
+       L 220 148
+       C 242 144, 268 148, 286 156
+       L 312 132
+       C 330 116, 348 118, 354 136
+       C 362 160, 366 196, 364 226
+       C 394 254, 408 298, 400 342
+       C 394 378, 366 398, 316 402
+       C 278 405, 224 408, 186 402
+       C 138 396, 102 374, 96 336
+       C 90 302, 98 268, 110 248
+       C 104 234, 114 220, 118 206 Z"
+    fill="url(#fur)"
+    stroke="#121216"
+    stroke-width="18"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Subtle inner ear tints -->
+  <path d="M 152 162 C 158 142, 168 132, 174 132 C 180 132, 192 146, 196 158 C 180 158, 164 162, 152 162 Z" fill="#6D5C62" fill-opacity="0.72"/>
+  <path d="M 304 164 C 318 146, 330 140, 336 144 C 342 150, 344 172, 342 192 C 330 180, 318 170, 304 164 Z" fill="#6D5C62" fill-opacity="0.82"/>
+
+  <!-- Subtle top head highlight -->
+  <path d="M 176 178 C 212 162, 266 164, 300 182" stroke="#4D505A" stroke-width="10" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- Tucked front paws -->
+  <path d="M 142 394 C 134 374, 146 356, 164 360 C 178 363, 182 380, 176 399" fill="#2A2C32" stroke="#121216" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 218 402 C 216 376, 236 358, 258 364 C 276 369, 280 388, 272 403" fill="#2A2C32" stroke="#121216" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Cute bean eyes -->
+  <ellipse cx="174" cy="244" rx="14" ry="16" fill="#0F1014"/>
+  <ellipse cx="256" cy="254" rx="14" ry="16" fill="#0F1014"/>
+  <circle cx="169" cy="238" r="4" fill="#FFFFFF" fill-opacity="0.78"/>
+  <circle cx="251" cy="248" r="4" fill="#FFFFFF" fill-opacity="0.78"/>
+
+  <!-- Tiny w cat mouth -->
+  <path d="M 196 266 Q 204 276 213 266 Q 222 276 230 266" stroke="#0F1014" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="213" cy="258" r="4" fill="#0F1014"/>
+
+  <!-- Cute whiskers (left & right) -->
+  <path d="M 96 226 L 68 214 M 90 252 L 62 252" stroke="#121216" stroke-width="12" stroke-linecap="round"/>
+  <path d="M 294 276 L 324 278 M 292 296 L 318 304" stroke="#121216" stroke-width="11" stroke-linecap="round"/>
 </svg>

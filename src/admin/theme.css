@@ -521,9 +521,9 @@ body,
 }
 
 .admin .folder-btn.on {
-  border-color: var(--accent-border) !important;
-  background: linear-gradient(90deg, var(--accent-soft) 0%, var(--bg-surface) 92%) !important;
-  box-shadow: inset 2.5px 0 0 var(--accent), var(--shadow-card) !important;
+  border-color: var(--border-subtle) !important;
+  background: var(--bg-elevated) !important;
+  box-shadow: none !important;
 }
 
 .admin .folder-btn.on .folder-lb {
@@ -531,7 +531,7 @@ body,
 }
 
 .admin .folder-btn.on .folder-ic {
-  color: var(--accent);
+  color: var(--text-primary);
 }
 
 .admin .chat-head {

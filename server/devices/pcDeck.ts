@@ -863,7 +863,7 @@ export async function refreshWindowsNowPlaying(): Promise<WindowsNowPlaying> {
 }
 
 export function getWindowsNowPlaying(now = Date.now()): WindowsNowPlaying {
-  if (process.platform === "win32" && !nowPlayingInFlight && now - cachedNowPlaying.updatedAt >= NOW_PLAYING_TTL_MS) {
+  if (!process.env.NODE_TEST_CONTEXT && process.platform === "win32" && !nowPlayingInFlight && now - cachedNowPlaying.updatedAt >= NOW_PLAYING_TTL_MS) {
     void refreshWindowsNowPlaying();
   }
   return { ...cachedNowPlaying };

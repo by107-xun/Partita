@@ -176,7 +176,7 @@ defineExpose({
   text-align: left;
   color: var(--ink, #f4f1ea);
   background: rgba(15, 16, 22, 0.93);
-  border: 1px solid rgba(217, 168, 108, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   backdrop-filter: blur(20px) saturate(1.2);
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   animation: rbPop 0.2s cubic-bezier(0.22, 1, 0.36, 1);

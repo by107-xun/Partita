@@ -1043,9 +1043,7 @@ onUnmounted(() => {
     <header class="topbar">
       <div class="topbar-brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="m12 2 2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8L12 2Z" />
-          </svg>
+          <img src="/partita-cat-icon.png" alt="Partita" class="brand-cat-img" />
         </span>
         <div class="brand-copy">
           <h1>Partita</h1>

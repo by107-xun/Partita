@@ -46,9 +46,18 @@ function save(): void {
   } catch {  }
 }
 
+const avatarStoreListeners = new Set<(s: AvatarSettings) => void>();
+
+export function onAvatarStoreChange(fn: (s: AvatarSettings) => void): () => void {
+  avatarStoreListeners.add(fn);
+  return () => { avatarStoreListeners.delete(fn); };
+}
+
 export function getAvatarSettings(): AvatarSettings { return settings; }
 
 export function patchAvatarSettings(p: AvatarSettingsPatch): AvatarSettings {
+  const prevCurrent = settings.current;
+  let avatarIdentityChanged = false;
   if (p.tuning) {
     const cur = { ...(settings.tuning[p.tuning.url] ?? {}) };
     if ("sway" in p.tuning) { if (p.tuning.sway == null) delete cur.sway; else cur.sway = p.tuning.sway; }
@@ -83,8 +92,15 @@ export function patchAvatarSettings(p: AvatarSettingsPatch): AvatarSettings {
   if (p.emotionTags) {
     settings.emotionTags[p.emotionTags.url] = [...new Set(p.emotionTags.labels.map((x) => x.trim()).filter(Boolean))];
   }
-  if (p.imported) settings.imported = p.imported;
-  if (typeof p.current === "string") settings.current = p.current;
+  if (p.imported) {
+    settings.imported = p.imported;
+    avatarIdentityChanged = true;
+  }
+  if (typeof p.current === "string") {
+    const nextCurrent = normalizeAvatarUrl(p.current);
+    if (nextCurrent !== prevCurrent) avatarIdentityChanged = true;
+    settings.current = nextCurrent;
+  }
   if (p.actionPolicy) {
     const mode = p.actionPolicy.mode ?? settings.actionPolicy.mode;
     const raw = Number(p.actionPolicy.cooldownSec ?? settings.actionPolicy.cooldownSec);
@@ -119,5 +135,10 @@ export function patchAvatarSettings(p: AvatarSettingsPatch): AvatarSettings {
     };
   }
   save();
+  if (avatarIdentityChanged) {
+    for (const fn of avatarStoreListeners) {
+      try { fn(settings); } catch {  }
+    }
+  }
   return settings;
 }

@@ -1,7 +1,7 @@
 import { getBootGesturePrefs } from "../devices/airGesture";
 import { getAppTimeZone } from "../timezone";
 
-export const DESK_UI_REV = "2026-12-22-album-art-v7";
+export const DESK_UI_REV = "2026-12-28-avatar-sync-v8";
 
 export function renderDeskManifest(): string {
   return JSON.stringify(
@@ -1060,21 +1060,71 @@ export function renderDeskHtml(): string {
     });
   }
 
-  function syncPetAvatarImages() {
+  let avatarRetryTimer = null;
+  function bindPetAvatarImg(el) {
+    if (!el || el._petAvatarBound) return;
+    el._petAvatarBound = true;
+    el.addEventListener("load", () => {
+      if (el.naturalWidth > 0) {
+        el.removeAttribute("data-failed-src");
+        el.removeAttribute("data-retry-count");
+        const wrap = el.closest(".rail-avatar-wrap");
+        if (wrap) wrap.classList.add("has-avatar");
+      }
+    });
+    el.addEventListener("error", () => {
+      const failed = el.getAttribute("data-src") || "";
+      const tries = Number(el.getAttribute("data-retry-count") || "0") + 1;
+      el.removeAttribute("data-src");
+      el.setAttribute("data-failed-src", failed);
+      el.setAttribute("data-retry-count", String(tries));
+      const wrap = el.closest(".rail-avatar-wrap");
+      if (wrap) wrap.classList.remove("has-avatar");
+      if (tries <= 6 && !document.hidden) {
+        if (avatarRetryTimer) clearTimeout(avatarRetryTimer);
+        avatarRetryTimer = setTimeout(() => {
+          avatarRetryTimer = null;
+          syncPetAvatarImages(true);
+        }, Math.min(15000, 2000 * tries));
+      }
+    });
+  }
+
+  function syncPetAvatarImages(isRetry) {
     const av = latestSnap && latestSnap.avatar;
     const hasImg = Boolean(av && av.hasImage);
-    const src = hasImg ? petAvatarUrl("idle") : "";
+    const baseSrc = hasImg ? petAvatarUrl("idle") : "";
     const isChibi = Boolean(av && av.bodyForm === "chibi");
     const railWrap = $("railAvatarWrap");
     if (railWrap) {
-      railWrap.classList.toggle("has-avatar", hasImg);
       railWrap.classList.toggle("is-chibi", isChibi);
+      railWrap.title = av && av.label ? "当前桌宠 · " + av.label : "当前桌宠";
+      if (!hasImg) railWrap.classList.remove("has-avatar");
     }
     document.querySelectorAll("[data-pet-img]").forEach((el) => {
-      if (!hasImg || !src) return;
-      if (el.getAttribute("data-src") !== src) {
-        el.setAttribute("data-src", src);
-        el.src = src;
+      bindPetAvatarImg(el);
+      if (!hasImg || !baseSrc) {
+        el.removeAttribute("data-src");
+        el.removeAttribute("data-failed-src");
+        el.removeAttribute("data-retry-count");
+        if (el.getAttribute("src")) el.removeAttribute("src");
+        const wrap = el.closest(".rail-avatar-wrap");
+        if (wrap) wrap.classList.remove("has-avatar");
+        return;
+      }
+      const curSrc = el.getAttribute("data-src") || "";
+      if (curSrc === baseSrc && el.complete && el.naturalWidth > 0) {
+        const wrap = el.closest(".rail-avatar-wrap");
+        if (wrap) wrap.classList.add("has-avatar");
+        return;
+      }
+      const failedSrc = el.getAttribute("data-failed-src") || "";
+      const failedTries = Number(el.getAttribute("data-retry-count") || "0");
+      if (!isRetry && failedSrc === baseSrc && failedTries > 6) return;
+      if (curSrc !== baseSrc || isRetry || (el.complete && el.naturalWidth === 0)) {
+        if (failedSrc !== baseSrc) el.removeAttribute("data-retry-count");
+        el.setAttribute("data-src", baseSrc);
+        el.src = isRetry ? baseSrc + "&r=" + Date.now() : baseSrc;
       }
     });
   }
@@ -2389,6 +2439,19 @@ export function renderDeskHtml(): string {
           esReconnectTimer = setTimeout(() => { esReconnectTimer = null; connectDeskEvents(); fetchSnapshot(); }, wait);
         }
       };
+      es.addEventListener("avatar", (ev) => {
+        try {
+          const av = JSON.parse(ev.data);
+          if (!av) return;
+          if (latestSnap) {
+            latestSnap.avatar = av;
+          } else {
+            latestSnap = { avatar: av };
+          }
+          syncPetAvatarImages(false);
+          if (activeHeroWidget === "pet" || activeHeroWidget === "life") renderHeroWidget();
+        } catch {}
+      });
       es.addEventListener("control", (ev) => {
         try {
           const ctrl = JSON.parse(ev.data);

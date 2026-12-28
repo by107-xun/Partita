@@ -2629,6 +2629,9 @@ watch(docked, (isDocked) => {
     dockRevealReady.value = false;
   } else {
     dockRevealTimer = window.setTimeout(() => { dockRevealReady.value = true; }, 220);
+    if (avatarUrl.value && lastUploadedPortraitUrl !== avatarUrl.value) {
+      scheduleTransparentPortraitUpload(avatarUrl.value);
+    }
   }
 }, { immediate: true });
 const isCompactWin = computed(() => winCssH.value < 260 || cropLevel.value === "head");
@@ -3801,7 +3804,7 @@ svg.gl{ width:20px;height:20px; display:block; fill:none; stroke:currentColor; s
 .nod{
   position:absolute; left:50%; bottom:14px; transform:translateX(-50%); z-index:12;
   width:min(92%, 312px); min-width:228px; box-sizing:border-box; padding:12px 14px 11px; border-radius:16px; text-align:left;
-  background:rgba(15, 16, 22, 0.95); border:1px solid var(--gold-line); backdrop-filter:blur(22px);
+  background:rgba(15, 16, 22, 0.95); border:1px solid var(--line); backdrop-filter:blur(22px);
   box-shadow:0 16px 38px rgba(0,0,0,.6), inset 0 1px 0 var(--hi);
   animation:pop .18s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -3976,13 +3979,11 @@ svg.gl{ width:20px;height:20px; display:block; fill:none; stroke:currentColor; s
   position:fixed; z-index:60; width:246px; max-width:calc(100vw - 16px); padding:9px;
   box-sizing:border-box; transform-origin:top left; overflow-y:auto;
   font-family:"Plus Jakarta Sans","Noto Sans SC","PingFang SC","Microsoft YaHei UI",sans-serif;
-  background:
-    linear-gradient(180deg, rgba(217,168,108,.09) 0%, rgba(17,19,25,0) 54px),
-    rgba(16,18,24,.94);
+  background:rgba(16,18,24,.95);
   border:1px solid rgba(255,255,255,.12);
   border-radius:16px;
-  backdrop-filter:blur(26px) saturate(1.28);
-  box-shadow:0 22px 54px rgba(0,0,0,.62), 0 0 0 0.5px rgba(217,168,108,.18), inset 0 1px 0 rgba(255,255,255,.11);
+  backdrop-filter:blur(26px) saturate(1.24);
+  box-shadow:0 22px 54px rgba(0,0,0,.62), inset 0 1px 0 rgba(255,255,255,.10);
   color:var(--ink);
   animation:pmSheetIn .16s cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -4281,7 +4282,7 @@ svg.gl{ width:20px;height:20px; display:block; fill:none; stroke:currentColor; s
   position: absolute; top: 22px; right: 6px; left: auto; transform: none; z-index: 11;
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px 4px 10px;
   border-radius: 999px; font-size: 11px; color: #f5efe4;
-  background: rgba(16, 18, 26, 0.90); border: 1px solid rgba(217, 168, 108, 0.48);
+  background: rgba(16, 18, 26, 0.92); border: 1px solid rgba(255, 255, 255, 0.15);
   backdrop-filter: blur(14px); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
   white-space: nowrap; pointer-events: auto;
   transition: border-color 0.18s ease, background 0.18s ease;
@@ -4313,7 +4314,7 @@ svg.gl{ width:20px;height:20px; display:block; fill:none; stroke:currentColor; s
   position: absolute; top: 22px; right: 6px; left: auto; transform: none; z-index: 11;
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px 4px 10px;
   border-radius: 999px; font-size: 11px; color: #f6f1e8;
-  background: rgba(15, 18, 28, 0.90); border: 1px solid rgba(217, 168, 108, 0.44);
+  background: rgba(15, 18, 28, 0.92); border: 1px solid rgba(255, 255, 255, 0.15);
   backdrop-filter: blur(14px); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
   white-space: nowrap; pointer-events: auto;
 }

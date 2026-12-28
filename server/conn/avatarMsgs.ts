@@ -43,6 +43,9 @@ export function makeAvatarMsgs(ctx: { socket: WebSocket; chat: ChatBox; thread: 
       if (msg.payload.current) avatarActionRegistryLifecycle.attachSession(ident.runtimeIdentity.sessionId, msg.payload.current);
       else avatarActionRegistryLifecycle.detachSession(ident.runtimeIdentity.sessionId);
       notifyPhonesAvatarChanged();
+      if (msg.payload.current && chat.clientRole !== "pet") {
+        broadcast({ type: "apply_avatar", payload: { url: settings.current || msg.payload.current } });
+      }
     }
     broadcast({ type: "avatar_settings", payload: settings });
     if (msg.payload.assetMap?.url) {

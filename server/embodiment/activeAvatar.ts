@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getAvatarSettings } from "../avatarStore";
+import { getAvatarSettings, onAvatarStoreChange } from "../avatarStore";
 import { avatarDir, dataPath, resPath } from "../paths";
 import { importOptionalPackage } from "../system/optionalModules";
 import { writeFileAtomic } from "../system/atomicWrite";
@@ -183,6 +183,20 @@ function labelFromUrl(url: string, imported: Array<{ label?: string; rel?: strin
 }
 
 const keyedCache = new Map<string, { sig: string; buf: Buffer }>();
+const activeAvatarListeners = new Set<() => void>();
+
+function emitActiveAvatarChange(): void {
+  for (const fn of activeAvatarListeners) {
+    try { fn(); } catch {  }
+  }
+}
+
+export function onActiveAvatarChange(fn: () => void): () => void {
+  activeAvatarListeners.add(fn);
+  return () => { activeAvatarListeners.delete(fn); };
+}
+
+onAvatarStoreChange(() => emitActiveAvatarChange());
 
 function avatarHashId(avatarUrl: string): string {
   return crypto.createHash("sha1").update((avatarUrl || "").trim()).digest("hex").slice(0, 10);
@@ -267,6 +281,7 @@ export function setActiveAvatarBodyForm(avatarUrl: string, bodyForm: AvatarBodyF
   try {
     fs.mkdirSync(path.dirname(metaPath), { recursive: true });
     fs.writeFileSync(metaPath, JSON.stringify({ ...prev, bodyForm, manualBodyForm: true, updatedAt: Date.now() }, null, 2), "utf8");
+    emitActiveAvatarChange();
     return { ok: true, bodyForm };
   } catch {
     return { ok: false, bodyForm };
@@ -316,6 +331,7 @@ export function saveCapturedAvatarPortrait(
     }
 
     const info = resolveActiveAvatar({ currentUrl: targetUrl });
+    emitActiveAvatarChange();
     return { ok: true, path: filePath, pose, bodyForm: info.bodyForm, versionHash: info.versionHash };
   } catch {
     return { ok: false };
@@ -390,11 +406,18 @@ export function resolveActiveAvatar(opts?: {
 
   const meta = !opts?.publicModelsDir && !opts?.importedAvatarDir ? readCapturedMeta(url) : {};
   let bodyForm: AvatarBodyForm = meta.bodyForm ?? (/(团子|chibi|q版|dango|毛球)/i.test(`${label} ${url}`) ? "chibi" : "humanoid");
-  if (!meta.bodyForm && portraitPath && portraitPath.toLowerCase().endsWith(".png")) {
+  if (!meta.bodyForm && portraitPath) {
     try {
-      const head = fs.readFileSync(portraitPath).subarray(0, 32);
-      const dims = readPngDimensions(head);
-      if (dims && dims.height / Math.max(1, dims.width) < 1.12 && /(团子|chibi|q版|sprite)/i.test(`${label} ${url}`)) {
+      const head = Buffer.alloc(32);
+      const fd = fs.openSync(portraitPath, "r");
+      try { fs.readSync(fd, head, 0, 32, 0); } finally { fs.closeSync(fd); }
+      const fmt = detectImageFormat(head);
+      const base = path.basename(portraitPath).toLowerCase();
+      if (
+        fmt
+        && fmt.dims.height / Math.max(1, fmt.dims.width) < 1.12
+        && (kind === "sprite" || /(团子|chibi|q版|sprite)/i.test(`${label} ${url}`) || /^ico_by107\./i.test(base))
+      ) {
         bodyForm = "chibi";
       }
     } catch {  }
@@ -442,12 +465,13 @@ function arThumbCachePath(absPath: string, sig: string): string {
 
 export function readActiveAvatarImage(
   state = "idle",
-  opts?: Parameters<typeof resolveActiveAvatar>[0],
+  opts?: Parameters<typeof resolveActiveAvatar>[0] & { allowLargeRaw?: boolean },
 ): { info: ActiveAvatarInfo; state: string; mime: string; buf: Buffer } | null {
   const info = resolveActiveAvatar(opts);
   const key = (state || "idle").toLowerCase();
   const hit = info.stateFiles[key] ?? info.stateFiles.idle ?? info.stateFiles.default ?? Object.values(info.stateFiles)[0];
   if (!hit) return null;
+  const maxBytes = opts?.allowLargeRaw ? MAX_SOURCE_SPRITE_BYTES : MAX_SYNC_IMAGE_BYTES;
   try {
     const st = fs.statSync(hit.absPath);
     const sig = `${st.size}:${Math.trunc(st.mtimeMs)}`;
@@ -459,12 +483,12 @@ export function readActiveAvatarImage(
       }
     }
     const cached = keyedCache.get(hit.absPath);
-    if (cached && cached.sig === sig) {
+    if (cached && cached.sig === sig && cached.buf.length <= maxBytes) {
       return { info, state: hit.state, mime: hit.mime, buf: cached.buf };
     }
     let buf: Buffer = fs.readFileSync(hit.absPath);
-    if (buf.length === 0 || buf.length > MAX_SYNC_IMAGE_BYTES) return null;
-    if (hit.mime === "image/png") {
+    if (buf.length === 0 || buf.length > maxBytes) return null;
+    if (hit.mime === "image/png" && buf.length <= MAX_SYNC_IMAGE_BYTES) {
       buf = stripSolidBackgroundPng(buf);
     }
     keyedCache.set(hit.absPath, { sig, buf });
@@ -480,7 +504,7 @@ export function readActiveAvatarImage(
 
 export async function readActiveAvatarImageForSync(
   state = "idle",
-  opts?: Parameters<typeof resolveActiveAvatar>[0],
+  opts?: Parameters<typeof resolveActiveAvatar>[0] & { allowLargeRaw?: boolean },
 ): Promise<{ info: ActiveAvatarInfo; state: string; mime: string; buf: Buffer } | null> {
   const info = resolveActiveAvatar(opts);
   const key = (state || "idle").toLowerCase();

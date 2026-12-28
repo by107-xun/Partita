@@ -866,7 +866,7 @@ defineExpose({ hitAt, getDockAnchorY });
   align-items: center;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 35%, rgba(34, 36, 46, 0.88), rgba(15, 16, 22, 0.94));
-  border: 1.5px solid rgba(217, 168, 108, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 .sprite-stage.bust.embedded {
