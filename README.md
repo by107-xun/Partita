@@ -6,6 +6,8 @@
 
 **本地优先（Local-First）的桌面伴侣与个人助手系统**
 
+**简体中文** | [English](./README_EN.md)
+
 Windows 透明桌宠 · 事件与 ACT-R 注意力引擎 · 本地隔离 SQLite 记忆 · 手机 / 手表 / 副屏协同 · `partita-context` 只读 MCP
 
 [![Partita CI](https://github.com/by107-xun/partita/actions/workflows/ci.yml/badge.svg)](https://github.com/by107-xun/partita/actions/workflows/ci.yml)
@@ -125,12 +127,12 @@ Partita 运行在你的本机电脑上，由 Tauri 2 透明桌面窗口、Vue 3 
   <img src="./docs/showcase/06-event-fusion-proactive.png" width="100%" alt="Figure 6 · Multi-Source EventCard Fusion, Role Disambiguation & Proactive Closure" />
 </p>
 
-- **可按需接入的信息源**：支持本机文档（PDF / Office / 7z / RAR）、多麦录音转写、IMAP / Gmail 邮箱、手机日历与课表、菜鸟/短信快递、内置 **Rana 收藏库**（B 站扫码 / 抖音登录，凭证加密存本机），也提供开放渠道协议，用户可按需自行尝试连接常用社交软件消息源（见 [CHANNEL_PROTOCOL.md](./docs/CHANNEL_PROTOCOL.md)）。
+- **可按需接入的信息源**：支持本机文档（PDF / Office / 7z / RAR）、多麦录音转写、IMAP / Gmail 邮箱、手机日历与课表、菜鸟/短信快递、内置本地收藏库（内部模块名 `rana`，支持 B 站扫码与抖音登录，凭证加密存本机），也提供开放渠道协议，用户可按需自行尝试连接常用社交软件消息源（见 [CHANNEL_PROTOCOL.md](./docs/CHANNEL_PROTOCOL.md)）。
 - **防误抽与防串台治理**：
   - **分工归属识别（`mySlots`）**：多人讨论时区分「本人认领 / 抽签中签 / 明确同意」与「队友负责 / 开玩笑」，明确属于他人的子项记入分工账本（`notMine`），不误加进个人待办。
   - **多态事项拆档（`mattersConflict()`）**：同名但地点、时段或职责不同的事务拆为独立档案，避免待办混在一起。
   - **快递广告过滤与自动销账（`isPromoNotification()`）**：滤掉积分与促销广告，拆分多件取件码，到达驿站或口头确认取件后自动销账。
-  - **课题聚合与原文溯源（`EventCard` · `attachMaterials()`）**：把同一课题下的待办、讨论要点、相关本机文件、录音大纲与 Rana 笔记挂进同一张 `EventCard`，每条变更保留原文时间戳，随时可改定或回退。
+  - **课题聚合与原文溯源（`EventCard` · `attachMaterials()`）**：把同一课题下的待办、讨论要点、相关本机文件、录音大纲与本地收藏笔记挂进同一张 `EventCard`，每条变更保留原文时间戳，随时可改定或回退。
 - **主动跟进**：除课题材料包与帮办建议（`EventOffers`）外，内置 **`SmartWatchers`** 盯守引擎（车票开售、商品降价、指标波动，买完或达成后自动停盯）、**`EventProgress`** 多周目标拆解，以及**睡前 30 秒兜底对账卡**（汇总当天低置信度口头承诺，上限 5 条，跨天自动清零）。
 
 ---
@@ -163,7 +165,7 @@ Partita 运行在你的本机电脑上，由 Tauri 2 透明桌面窗口、Vue 3 
 
 | 工具名 | 用途 |
 | --- | --- |
-| `partita_get_event_bundle` | 按课题或任务聚合 `EventCard` 材料包（待办、分工、讨论要点、录音、本机文件与 Rana 笔记） |
+| `partita_get_event_bundle` | 按课题或任务聚合 `EventCard` 材料包（待办、分工、讨论要点、录音、本机文件与本地收藏笔记） |
 | `partita_now_context` | 读取当前状态、天气、近 48 小时日程、活跃待办、待取快递与在盯事项 |
 | `partita_get_todos` | 按关键词或状态查询活跃待办与分工账本（`mySlots`） |
 | `partita_search_memory` | 检索 `memory.db` 长期画像、历史经历、行为规则与实体关系图谱 |
@@ -172,7 +174,7 @@ Partita 运行在你的本机电脑上，由 Tauri 2 透明桌面窗口、Vue 3 
 | `partita_list_goal_plans` | 查询多步生活目标计划的拆解步骤与当前进度 |
 | `partita_get_daily_report` | 读取指定日期（`latest` / `today` 实时预览 / `yesterday` / `YYYY-MM-DD`）复盘日报 |
 | `partita_list_reports` | 查询日 / 周 / 月 / 季 / 年多粒度周期复盘报告 |
-| `partita_search_rana` | 只读检索本机 Rana 收藏库笔记与专题摘要（FTS5） |
+| `partita_search_rana` | 只读检索内置本地收藏库（`rana` 模块）笔记与专题摘要（FTS5） |
 
 > 开启隐私模式后，`127.0.0.1` 全部上下文接口立即返回 **`HTTP 423 Locked`** 拒绝读取。详见 [skills/partita-context/SKILL.md](./skills/partita-context/SKILL.md)。
 
@@ -246,7 +248,7 @@ npm run tauri dev
 | --- | --- | ---: | ---: | --- |
 | **Lite 轻量版** | 轻薄本 / 8 GB 内存 | ~55 MB | ~220 MB | 核心桌宠、四库 SQLite、MCP 与云端对话，关闭重型扫描与本地模型 |
 | **Standard 标准版（推荐）** | 主力办公本 / 16 GB | ~115 MB | ~480 MB | 开启本机文件、受控帮办、跨端同步、智能家居与离线语音/语义检索 |
-| **Pro 全功能版** | 16 GB+ 创作者设备 | ~460 MB | 按需峰值 | 全部模块 + 离线 MeloTTS + MediaPipe 隔空手势 + 内置 Rana 收藏库 |
+| **Pro 全功能版** | 16 GB+ 创作者设备 | ~460 MB | 按需峰值 | 全部模块 + 离线 MeloTTS + MediaPipe 隔空手势 + 内置本地收藏库 |
 
 <details>
 <summary>展开查看可选功能模块与本地 AI 模型清单</summary>
@@ -258,7 +260,7 @@ npm run tauri dev
 | 本机文件与文档索引 | 常用目录低负载索引，解析 PDF / Office / 7z / RAR | ~16 MB | 隐藏「文件」导航、停止扫描 |
 | 帮办自动干活引擎 | 受控命令与文档工作台执行（受三层审批闸门约束） | ~22 MB | 隐藏执行入口、关闭执行权限 |
 | 手机 / 手表 / 桌面副屏 | 跨端配对、中转、快递与健康同步、副屏投屏 | ~0.5 MB | 隐藏对应导航页 |
-| 内置收藏库（Rana） | 本机内置 B 站扫码/抖音登录、FTS5 收藏库与笔记 | ~0.2 MB | 停止收藏同步 |
+| 内置本地收藏库（`rana` 模块） | 本机内置 B 站扫码/抖音登录、FTS5 收藏库与笔记 | ~0.2 MB | 停止收藏同步 |
 | 智能家居 & 虚拟空间 | Home Assistant 控灯/家电与 VRChat OSC 桥接 | ~0.5 MB | 隐藏对应导航页 |
 | 视觉感知与隔空手势 | 摄像头离席/物品摆放感知与 MediaPipe 隔空手势轮盘 | ~12 MB | 隐藏「视觉与手势」导航 |
 | `by107` 独立形象资源包 | 原创默认形象的独立资源包（核心包已默认内置） | ~3 MB | 使用核心包内置版本 |
@@ -401,7 +403,7 @@ npm run build:modules
 - **桌面框架与本地存储**：[Tauri 2](https://v2.tauri.app/)、[Vue 3](https://vuejs.org/)、[better-sqlite3](https://github.com/WiseLibs/better-sqlite3)、[sqlite-vec](https://github.com/asg017/sqlite-vec)、[Transformers.js](https://github.com/huggingface/transformers.js)（`bge-small-zh`）
 - **形象渲染与空间交互**：[`@ikijs/engine`](https://www.npmjs.com/package/@ikijs/engine)、[Three.js](https://threejs.org/)、[`@pixiv/three-vrm`](https://github.com/pixiv/three-vrm)、[`@yohawing/three-mmd-loader`](https://github.com/yohawing/three-mmd-loader)、[MediaPipe Hand Landmarker](https://developers.google.com/mediapipe)
 - **离线语音与音频处理**：[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[Silero VAD](https://github.com/snakers4/silero-vad)、[GTCRN](https://github.com/Xiaobin-Rong/gtcrn)、[3D-Speaker](https://github.com/modelscope/3D-Speaker)、[Smart Turn](https://github.com/pipecat-ai/smart-turn)、[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)、[MeloTTS](https://github.com/myshell-ai/MeloTTS)、[aec3](https://crates.io/crates/aec3)、[msedge-tts](https://github.com/andresaya/msedge-tts)
-- **认知模型与代理生态**：**ACT-R** 认知架构（基底激活衰减与注意力竞争思路）、[Model Context Protocol (MCP)](https://modelcontextprotocol.io/)、[Agent Client Protocol (ACP)](https://github.com/agentclientprotocol/typescript-sdk)、[Playwright](https://playwright.dev/)、[`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh)，以及桌面视觉操控（MiniSkydive）与本地收藏整理（Rana）的相关思路
+- **认知模型与代理生态**：**ACT-R** 认知架构（基底激活衰减与注意力竞争思路）、[Model Context Protocol (MCP)](https://modelcontextprotocol.io/)、[Agent Client Protocol (ACP)](https://github.com/agentclientprotocol/typescript-sdk)、[Playwright](https://playwright.dev/)、[`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh)，以及桌面视觉操控（MiniSkydive）的相关思路
 - **场景互联生态**：[Home Assistant](https://www.home-assistant.io/)、[SMAPI](https://smapi.io/)、[Mineflayer](https://github.com/PrismarineJS/mineflayer)、[VRChat OSC](https://docs.vrchat.com/docs/osc-overview)
 
 ---
