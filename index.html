@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/partita-icon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="refresh" content="0; url=/admin.html" />
+    <title>Partita 控制台</title>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #ececf4;
+        background: #14151c;
+      }
+      main {
+        width: min(520px, calc(100vw - 40px));
+        padding: 28px;
+        border: 1px solid rgba(255,255,255,.12);
+        background: rgba(255,255,255,.06);
+      }
+      h1 { margin: 0 0 10px; font-size: 22px; }
+      p { margin: 0 0 18px; color: #bfc2d1; line-height: 1.7; }
+      a { color: #9fd3ff; margin-right: 16px; }
+    </style>
+    <script>
+      location.replace("/admin.html");
+    </script>
+  </head>
+  <body>
+    <main>
+      <h1>Partita 控制台</h1>
+      <p>正在进入控制台。</p>
+      <a href="/admin.html">打开控制台</a>
+      <a href="/pet.html">打开桌宠窗口</a>
+    </main>
+  </body>
+</html>

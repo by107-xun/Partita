@@ -1,0 +1,87 @@
+name: Release Modular Installer (Windows x64)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-modular:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install workspace dependencies
+        run: npm ci
+
+      - name: Pre-build privacy, secret & copyright leak guard
+        run: npm run check:leaks
+
+      - name: Server TypeScript typecheck
+        run: npm run typecheck:server
+
+      - name: Frontend Vue TypeScript typecheck
+        run: npx vue-tsc --noEmit
+
+      - name: Core smoke regression suite
+        env:
+          TZ: Asia/Shanghai
+        run: npm run eval:smoke
+
+      - name: Extended CI regression suite
+        env:
+          TZ: Asia/Shanghai
+        run: npm run test:ci-extended
+
+      - name: Build slim Core NSIS installer (copyright-clean by107 core)
+        run: node scripts/build-release-installer.mjs
+
+      - name: Cold-start smoke test on packaged brain.mjs (zero-key isolated dataDir)
+        run: npm run smoke:packaged
+
+      - name: Build optional runtime module packs (.partita-mod.zip)
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event.inputs.tag }}" -ne "") { "${{ github.event.inputs.tag }}" } else { "${{ github.ref_name }}" }
+          node scripts/build-modules.mjs --repo=${{ github.repository }} --tag=$tag
+
+      - name: Append Core NSIS installer checksum to SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $installers = Get-ChildItem -ErrorAction Stop "src-tauri/target/release/bundle/nsis/*-setup.exe"
+          if (-not $installers -or $installers.Count -eq 0) { throw "No NSIS installer found" }
+          foreach ($f in $installers) {
+            $h = (Get-FileHash -Algorithm SHA256 $f.FullName).Hash.ToLowerInvariant()
+            Add-Content -Path "dist-modules/SHA256SUMS.txt" -Value "$h  $($f.Name)"
+          }
+
+      - name: Upload installer and module packs to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            src-tauri/target/release/bundle/nsis/*-setup.exe
+            dist-modules/*.partita-mod.zip
+            dist-modules/modules-manifest.json
+            dist-modules/SHA256SUMS.txt

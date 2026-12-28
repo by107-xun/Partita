@@ -1,0 +1,16 @@
+export declare const XL_IN: Set<string>;
+export declare const MAX_READ_CELLS: number;
+export declare const TOOLS: { name: string }[];
+export declare function isUnder(child: string, parent: string): boolean;
+export declare function inWorkspace(p: unknown, ws: string, what?: string): string;
+export declare function checkInput(p: unknown, ws: string, exts: Set<string>): string;
+export declare function checkOutput(p: unknown, ws: string, exts: string[]): string;
+export declare function excelJob(a: unknown, ws: string): { set: Record<string, unknown>[]; recalc: boolean; [k: string]: unknown };
+export declare function convertJob(a: unknown, ws: string): { app: string; [k: string]: unknown };
+export declare function fileFind(query: unknown, state: unknown): string;
+export declare function callTool(name: string, args: unknown, env: unknown): Promise<{ content: { type: string; text: string }[]; isError?: boolean }>;
+export declare const TOOL_BRIEF: Record<string, string>;
+export declare function audioTranscribe(args: unknown, env: unknown, wait?: number, poll?: number): Promise<string>;
+export declare function isSafeBrowserUrl(url: string): boolean;
+export declare function isSensitiveBrowserField(field: { type?: string; name?: string; placeholder?: string; id?: string; label?: string }): boolean;
+export declare function isUnsafeBrowserClickText(text: string): boolean;

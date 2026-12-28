@@ -1,0 +1,10 @@
+{
+  "Name": "Partita Bridge",
+  "Author": "Partita",
+  "Version": "0.3.0",
+  "Description": "Lightweight SMAPI 4.x bridge connecting Stardew Valley to Partita's local fast/slow co-op teammate brain (127.0.0.1:18765).",
+  "UniqueID": "Partita.StardewBridge",
+  "EntryDll": "PartitaBridge.dll",
+  "MinimumApiVersion": "4.0.0",
+  "UpdateKeys": []
+}

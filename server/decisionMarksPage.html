@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>点头库</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --bg: #14121a; --card: #1d1b25; --line: #33303d; --text: #ece9f5; --sub: #b9b3c4; --dim: #8f8a9c; --warm: #e2c393; --warn: #e8c07a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 "Microsoft YaHei", system-ui, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 0 16px 60px; }
+  header { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 16px 0 12px; border-bottom: 1px solid var(--line); margin-bottom: 14px; }
+  .top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  h1 { margin: 0; font-size: 18px; font-weight: 650; }
+  #progress { color: #9ed9b0; white-space: nowrap; }
+  #progress small { color: var(--dim); }
+  #hint { margin: 4px 0 10px; color: var(--dim); font-size: 13px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; font-size: 13px; color: #c9c3d3; }
+  .tabs { display: flex; gap: 4px; }
+  button { font: inherit; color: #c9c3d3; background: #26232f; border: 1px solid #3a3644; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  button:hover { border-color: #5b5668; }
+  button:focus-visible, textarea:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #78a0e6; outline-offset: 1px; }
+  .tabs button.on { background: #2b3550; border-color: #5f7fbd; color: #dce7fb; }
+  select { font: inherit; color: var(--text); background: #26232f; border: 1px solid #3a3644; border-radius: 6px; padding: 3px 6px; margin-left: 4px; }
+  #status { min-height: 20px; margin: 10px 0 0; font-size: 13px; color: var(--warn); }
+  .row { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px; }
+  .row.done { border-color: #3f7a55; }
+  .meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--dim); }
+  .answer { color: var(--warm); }
+  .text { margin: 6px 0 4px; overflow-wrap: anywhere; }
+  .sub { margin: 2px 0; font-size: 13px; color: var(--sub); overflow-wrap: anywhere; }
+  .sub b { color: var(--dim); font-weight: 500; margin-right: 6px; }
+  .act { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; align-items: flex-start; }
+  .choices { display: flex; gap: 6px; flex: none; flex-wrap: wrap; }
+  .choices button { min-width: 64px; }
+  .choices .yes.on { background: #24492f; border-color: #5cbe7c; color: #d5f2df; }
+  .choices .quick.on { background: #2b3a5c; border-color: #78a0e6; color: #dce7fb; }
+  .choices .no.on { background: #4f2a2a; border-color: #e06e6e; color: #f8dcdc; }
+  .choices .unsure.on { background: #4a3a26; border-color: #c8a06e; color: #f2e2cc; }
+  textarea { flex: 1 1 220px; min-width: 0; font: inherit; font-size: 13px; color: var(--text); background: #16141c; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; resize: vertical; }
+  #empty { color: var(--dim); padding: 24px 0; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="top"><h1>点头库</h1><div id="progress"></div></div>
+    <p id="hint"></p>
+    <div class="bar">
+      <div class="tabs" id="tabs"></div>
+      <label><input type="checkbox" id="onlyTodo" checked> 只看没标的</label>
+      <label>当时的回答<select id="answer"><option value="">全部</option></select></label>
+      <button id="collapse" type="button">收起标好的</button>
+      <button id="refresh" type="button">刷新</button>
+    </div>
+    <p id="status" role="status"></p>
+  </header>
+  <section id="list"></section>
+  <p id="empty" hidden></p>
+</main>
+<script>
+"use strict";
+const KINDS = {
+  work_offer: {
+    name: "帮办提议", detail: "点头后做", why: "它的理由",
+    hint: "它想帮你做的事，当时该不该问你。快查 = 值得问，但查一下告诉你就够，不用出文件。",
+    labels: [["yes", "该问"], ["quick", "快查"], ["no", "不该问"], ["unsure", "说不好"]],
+  },
+  todo_offer: {
+    name: "要不要记进待办", detail: "原话", why: "挑它是因为",
+    hint: "它问你要不要记进待办的话。该记 = 这句确实是你要办的事。",
+    labels: [["yes", "该记"], ["no", "不该记"], ["unsure", "说不好"]],
+  },
+};
+const PENDING_KEY = "decision-marks-pending";
+const state = { items: [], marks: {}, kind: "work_offer", shown: [], loaded: false, failed: "" };
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+
+let pending = {};
+try { pending = JSON.parse(localStorage.getItem(PENDING_KEY) || "{}"); } catch { pending = {}; }
+function savePending() { try { localStorage.setItem(PENDING_KEY, JSON.stringify(pending)); } catch { /* 存不了就只留在这一页 */ } }
+
+const answersOf = (i) => (i.answers.length ? i.answers : ["没答"]);
+const hasLabel = (key) => !!(state.marks[key] && state.marks[key].label);
+const when = (t) => (t ? new Date(t).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "时间不详");
+function answerText(i) {
+  const n = new Map();
+  for (const a of answersOf(i)) n.set(a, (n.get(a) || 0) + 1);
+  return [...n].map(([a, c]) => (c > 1 ? a + " " + c + " 次" : a)).join("、");
+}
+function matches(i) {
+  const a = $("answer").value;
+  return i.kind === state.kind && (!$("onlyTodo").checked || !hasLabel(i.key)) && (!a || answersOf(i).includes(a));
+}
+function rebuild() { state.shown = state.items.filter(matches).map((i) => i.key); renderList(); }
+
+function renderHead() {
+  $("tabs").replaceChildren(...Object.entries(KINDS).map(([k, v]) => {
+    const n = state.items.filter((i) => i.kind === k).length;
+    const b = el("button", state.kind === k ? "on" : "", v.name + " " + n);
+    b.type = "button";
+    b.onclick = () => { state.kind = k; $("answer").value = ""; renderAll(); };
+    return b;
+  }));
+  const all = state.items.filter((i) => i.kind === state.kind);
+  const p = $("progress"); p.replaceChildren("标了 " + all.filter((i) => hasLabel(i.key)).length, el("small", "", " / " + all.length));
+  $("hint").textContent = KINDS[state.kind].hint;
+  const sel = $("answer"), cur = sel.value;
+  const opts = [...new Set(all.flatMap(answersOf))];
+  sel.replaceChildren(el("option", "", "全部"), ...opts.map((a) => el("option", "", a)));
+  sel.options[0].value = "";
+  sel.value = opts.includes(cur) ? cur : "";
+}
+function renderStatus() {
+  const n = Object.keys(pending).length;
+  $("status").textContent = state.failed ? state.failed + (n ? "，有 " + n + " 条先留在这页，会自动再存" : "") : "";
+}
+function renderRow(i) {
+  const k = KINDS[i.kind], m = state.marks[i.key];
+  const row = el("article", "row" + (hasLabel(i.key) ? " done" : ""));
+  row.dataset.key = i.key;
+  const meta = el("div", "meta");
+  meta.append(el("span", "", when(i.atMs)));
+  if (i.from) meta.append(el("span", "", i.from));
+  if (i.origin) meta.append(el("span", "", i.origin));
+  meta.append(el("span", "answer", "当时：" + answerText(i)));
+  row.append(meta, el("p", "text", i.text));
+  for (const [title, v] of [[k.detail, i.detail], [k.why, i.why]]) {
+    if (!v) continue;
+    const s = el("p", "sub"); s.append(el("b", "", title), v); row.append(s);
+  }
+  const act = el("div", "act"), choices = el("div", "choices");
+  const note = el("textarea");
+  for (const [value, text] of k.labels) {
+    const b = el("button", value + (m && m.label === value ? " on" : ""), text);
+    b.type = "button";
+    b.onclick = () => { const cur = state.marks[i.key]; submit(i.key, cur && cur.label === value ? null : value, note.value); };
+    choices.append(b);
+  }
+  note.rows = 1; note.maxLength = 500; note.placeholder = "备注（可不写）"; note.value = m ? m.note : "";
+  // 边打边存（停一下就存），关页面也丢不了；中文输入法选字的时候不算
+  let timer = 0;
+  const saveNote = () => { clearTimeout(timer); const cur = state.marks[i.key]; if (note.value.trim() !== (cur ? cur.note : "")) submit(i.key, cur ? cur.label : null, note.value); };
+  note.oninput = (e) => { clearTimeout(timer); if (!e.isComposing) timer = setTimeout(saveNote, 600); };
+  note.addEventListener("compositionend", () => { clearTimeout(timer); timer = setTimeout(saveNote, 600); });
+  note.onchange = saveNote;
+  act.append(choices, note);
+  row.append(act);
+  return row;
+}
+function renderList() {
+  const by = new Map(state.items.map((i) => [i.key, i]));
+  const rows = state.shown.map((k) => by.get(k)).filter(Boolean);
+  $("list").replaceChildren(...rows.map(renderRow));
+  const e = $("empty");
+  e.hidden = !!rows.length;
+  e.textContent = state.loaded ? "这里没有要标的了。" : "在读…";
+}
+function renderAll() { renderHead(); rebuild(); renderStatus(); }
+/**
+ * 标了一条：原地改这一行，不重画。
+ * ★ 重画会把正在打的备注冲掉；打完字直接点按钮时，这一行要是被换掉，那一下点击也会落空。
+ */
+function renderOne(key) {
+  renderHead(); renderStatus();
+  const row = document.querySelector('[data-key="' + CSS.escape(key) + '"]');
+  if (!row) return;
+  const m = state.marks[key];
+  row.classList.toggle("done", hasLabel(key));
+  for (const b of row.querySelectorAll(".choices button")) b.classList.toggle("on", !!m && b.classList.contains(m.label));
+  const note = row.querySelector("textarea");
+  if (document.activeElement !== note) note.value = m ? m.note : "";
+}
+
+function applyLocal(p) {
+  if (p.label || p.note) state.marks[p.key] = { label: p.label, note: p.note, at: p.at };
+  else delete state.marks[p.key];
+}
+function submit(key, label, note) {
+  const cur = state.marks[key];
+  const p = { key, label, note: note.trim(), at: Math.max(Date.now(), (cur ? cur.at : 0) + 1) };
+  applyLocal(p);
+  pending[key] = p;
+  savePending();
+  renderOne(key);
+  send(p);
+}
+async function send(p) {
+  try {
+    const r = await fetch("/mark", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) });
+    const j = await r.json();
+    if (!r.ok || !j.ok) throw new Error(j.why || "没存上");
+    if (pending[p.key] && pending[p.key].at <= p.at) { delete pending[p.key]; savePending(); }
+    state.failed = "";
+  } catch (e) {
+    state.failed = "点头库这个小程序没连上（" + (e.message || "没存上") + "）";
+  }
+  renderStatus();
+}
+async function flush() { for (const p of Object.values(pending)) await send(p); }
+
+async function load() {
+  try {
+    const r = await fetch("/sheet");
+    if (!r.ok) throw new Error("读不到");
+    const j = await r.json();
+    state.items = j.items;
+    state.marks = j.marks;
+    for (const p of Object.values(pending)) applyLocal(p);
+    const first = !state.loaded;
+    state.loaded = true;
+    state.failed = "";
+    if (first) renderAll();
+    else {
+      const have = new Set(state.shown);
+      for (const i of state.items) if (!have.has(i.key) && matches(i)) state.shown.push(i.key);
+      renderHead(); renderList(); renderStatus();
+    }
+    flush();
+  } catch (e) {
+    state.failed = "点头库这个小程序没连上";
+    renderHead(); renderList(); renderStatus();
+  }
+}
+
+$("onlyTodo").onchange = rebuild;
+$("answer").onchange = rebuild;
+$("collapse").onclick = rebuild;
+$("refresh").onclick = load;
+setInterval(() => { if (Object.keys(pending).length) flush(); }, 5000);
+window.addEventListener("beforeunload", (e) => { if (Object.keys(pending).length) { e.preventDefault(); e.returnValue = ""; } });
+renderAll();
+load();
+</script>
+</body>
+</html>

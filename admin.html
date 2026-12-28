@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/partita-icon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Partita 控制台</title>
+    <script src="/live2dcubismcore.min.js"></script>
+  </head>
+  <body>
+    <script>
+      (function () {
+        try {
+          if (
+            localStorage.getItem("partita.boot.enabled") !== "0" &&
+            sessionStorage.getItem("partita_console_boot_seen") !== "1" &&
+            !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+          ) {
+            var d = document.createElement("div");
+            d.id = "preBootCur";
+            d.style.cssText = "position:fixed;inset:0;z-index:9998;background:#08090d;cursor:pointer;";
+            d.onclick = function () { try { d.remove(); } catch (e) {} };
+            document.body.appendChild(d);
+            setTimeout(function () {
+              try { var el = document.getElementById("preBootCur"); if (el) el.remove(); } catch (e) {}
+            }, 3500);
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <div id="admin"></div>
+    <script type="module" src="/src/admin/main.ts"></script>
+  </body>
+</html>
