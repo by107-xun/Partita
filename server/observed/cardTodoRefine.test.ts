@@ -606,3 +606,141 @@ test("🎲 跨渠道抽签改派精炼：cardRefineUser 注入编号认领与抽
     assert.match(res.what, /第 1-3 部分/);
   }
 });
+
+test("🛡️ 未来定点日程（如跨年考试）未到点禁止标 done，拦截假设性「默认那周就结束了」并隔离无关课程群", () => {
+  const nowBefore = Date.parse("2026-12-28T05:48:00Z"); // 2026-12-28 13:48 +08
+  const examDueIso = "2027-01-08T01:00:00.000Z"; // 2027-01-08 09:00 +08
+  const examTodo = mkTodo({
+    id: 701,
+    what: "C201 外语考试（1 月 8 日）",
+    dueAt: examDueIso,
+    origin: "told",
+    discharge: "at_time",
+    createdAt: "2026-12-15T07:17:56.000Z",
+    originNote: "主人在控制台上自己加的",
+  });
+  const items = [
+    {
+      key: "src:todo:701",
+      atMs: Date.parse("2026-12-15T07:17:56Z"),
+      where: "待办",
+      text: "C201 外语考试（1 月 8 日）",
+      kind: "source" as const,
+    },
+    {
+      key: "mat:chat-old",
+      atMs: Date.parse("2026-12-17T06:16:57Z"),
+      where: "微信·备考闲聊群",
+      text: "我（主人自己）：我看八号考外语就默认那周就结束了",
+      kind: "material" as const,
+    },
+  ];
+
+  // 1. Prompt 必须明确给出带年份的当前时间、到点时间和“尚未到点”提示，防止跨年把 1月8日 错认成 12月8日
+  const prompt = cardRefineUser(examTodo, "C201外语考试", items, nowBefore);
+  assert.match(prompt, /当前时间：2026-12-28/);
+  assert.match(prompt, /2027-01-08 09:00（尚未到点/);
+  assert.match(prompt, /\[2026-12-17/);
+
+  // 2. 即使裁判模型幻觉输出 close: done 并引用“就默认那周就结束了”，必须硬拦截为 keep
+  const hallucinatedDone = JSON.stringify({
+    action: "close",
+    closeState: "done",
+    summary: "群内确认8日考试已结束",
+    evidenceIdx: [2],
+    quote: "我看八号考外语就默认那周就结束了",
+  });
+  assert.equal(parseCardRefine(hallucinatedDone, examTodo, items, nowBefore, () => false).action, "keep");
+
+  // 3. 哪怕时间已经过了 2027-01-08 11:00，用 22 天前（12月17日）的历史聊天也不能证明 1月8日 考试已完成
+  const nowAfterExam = Date.parse("2027-01-08T03:30:00Z");
+  const staleDoneQuote = JSON.stringify({
+    action: "close",
+    closeState: "done",
+    summary: "历史聊天称已结束",
+    evidenceIdx: [2],
+    quote: "我看八号考外语就默认那周就结束了",
+  });
+  assert.equal(parseCardRefine(staleDoneQuote, examTodo, items, nowAfterExam, () => false).action, "keep");
+
+  // 4. 明确取消未来考试（cancelled）仍允许放行
+  const itemsWithCancel = [
+    ...items,
+    {
+      key: "seg:cancel",
+      atMs: Date.parse("2026-12-28T04:00:00Z"),
+      where: "微信·备考闲聊群",
+      text: "教务通知：原定1月8日的外语考试取消了",
+      kind: "segment" as const,
+    },
+  ];
+  const validCancel = JSON.stringify({
+    action: "close",
+    closeState: "cancelled",
+    summary: "教务通知1月8日外语考试取消",
+    evidenceIdx: [3],
+    quote: "原定1月8日的外语考试取消了",
+  });
+  const cancelRes = parseCardRefine(validCancel, examTodo, itemsWithCancel, nowBefore, () => false);
+  assert.equal(cancelRes.action, "close");
+  if (cancelRes.action === "close") assert.equal(cancelRes.closeState, "cancelled");
+
+  // 5. 前置可交付任务（如“1月8日前提交报告”）在截止前提前交完，仍允许正常标 done
+  const reportTodo = mkTodo({
+    id: 702,
+    what: "完成课程分析报告并在1月8日前提交",
+    dueAt: examDueIso,
+    origin: "extracted",
+    discharge: "at_time",
+    createdAt: "2026-12-15T07:17:56.000Z",
+  });
+  const reportItems = [
+    {
+      key: "seg:submit",
+      atMs: Date.parse("2026-12-28T05:00:00Z"),
+      where: "微信·课程小组",
+      text: "我（主人自己）：报告已经提交了",
+      kind: "segment" as const,
+    },
+  ];
+  const validSubmit = JSON.stringify({
+    action: "close",
+    closeState: "done",
+    summary: "主人已确认提交报告",
+    evidenceIdx: [1],
+    quote: "报告已经提交了",
+  });
+  assert.equal(parseCardRefine(validSubmit, reportTodo, reportItems, nowBefore, () => false).action, "close");
+
+  // 6. 跨渠道线索检索：考试待办不得因 2 字学科词「外语」盲拉无关的课程报告群「学术外语」
+  const cross = selectCrossChannelEvidence({
+    card: {
+      title: "C201外语考试",
+      sources: [{ key: "todo:701", kind: "todo", title: examTodo.what, quote: "", where: "待办", atMs: Date.parse(examTodo.createdAt), said: "yes" }],
+      direct: [{ segId: "s0", atMs: Date.parse("2026-12-17T06:16:57Z"), where: "微信·备考闲聊群", use: "确认8号考外语", quote: "八号考外语" }],
+    },
+    todo: examTodo,
+    segments: [
+      {
+        id: "seg-unrelated-report",
+        at: Date.parse("2026-12-27T04:00:00Z"),
+        channel: "chat",
+        label: "学术外语",
+        people: ["队友甲"],
+        gist: "队友甲：我把小组报告的格式改好提交上去了，大家核对一下文档",
+      },
+      {
+        id: "seg-real-exam",
+        at: Date.parse("2026-12-27T05:00:00Z"),
+        channel: "chat",
+        label: "外语通知群",
+        people: ["班长"],
+        gist: "班长：1月8日外语考试考场在C201，记得带准考证",
+      },
+    ],
+    chatNameOf: (w) => w.replace(/^微信[·•]/, ""),
+    matcher: () => false,
+  });
+  assert.equal(cross.some((e) => e.where.includes("学术外语")), false, "无关的报告小组群不得混入考试待办");
+  assert.equal(cross.some((e) => e.where.includes("外语通知群")), true, "真正含考场/准考证信息的通知群应保留");
+});

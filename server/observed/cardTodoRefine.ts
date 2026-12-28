@@ -3,8 +3,9 @@ import { insufficientSessionEvidence } from "../goals/resultReceipt";
 import type { JudgeChat } from "../judge/JudgeChat";
 import { clockOnTodoDay, clockWithoutDay, dueFromQuote, groundedDueAt } from "../judge/todoJudge";
 import type { ReadyFile } from "../readyFiles";
-import { appMdHm } from "../timezone";
+import { appDayKey, appHm } from "../timezone";
 import { lastManualDecisionAt, reopenedByOwner, type TodoRow } from "../todos";
+import { isAssumedOrPeriodEndPhrase, isFutureFixedScheduleBlockedFromDone } from "../todoLogic";
 import { claimHints } from "../goals/eventOffers";
 import { expandChatEvidenceLines, forbiddenPeerDivisionMutation, formatDivisionForPrompt, ledgerFromTodo } from "../goals/taskDivision";
 import type { FoundMaterial } from "./materialsRun";
@@ -74,7 +75,7 @@ const CANCEL_SAID = /不用|不去|不来|不要|不做|不弄|不办|不考|不
 const CANCEL_INVALID_RE = /改期|延期|推迟|顺延|改到|挪到|(?:没|没有|未|不会|不|别)(?:取消|停办|停开|停课|作废)|取消不了|还是照常|照旧|正常(?:进行|举行|开|上|办)|[?？]|(?:取消|停办|不办|不用去|不去了)(?:了)?(?:吗|嘛|没|了没|么)[。!！~]*$|(?:如果|要是|假如|万一|希望|但愿)|(?:差点|还)以为.{0,12}(?:取消|不用|不办)/;
 const THIRD_PARTY_OWN_CANCEL_RE = /(?:我|我们|咱|咱们)(?:组里|组内|小组|团队|课题组|部门|公司|实验室|老板|导师|领导|班里|班上)|(?:我自己的?|我的)(?:组|汇报|会|例会|组会|课|项目|任务|活|答辩|工作)|(?:他们|他|她)(?:组里|组内|小组|团队|部门|公司|那边)/;
 const FUTURE_ONLY = /一会|待会|等会|等下|明天|后天|下周|下次|回头|晚点|还没|还要|还得|要去|会记得|我看看|马上|快了|等确定|等主题/;
-const DONE_STRONG = /办完了|做完了|弄好了|搞定了|完成了|已经交了|已经发了|发你了|发过去了|交完了|收到了|已收到|签完了|交上去了|已提交|结项了|不用再|结束了|已交付|这边是.{0,8}(?:作品|初稿|终稿|成片|报告|表格|文件|方案)|OK\s*差不多|差不多这样|好[，,\s]?我知道了|确认好了|通过了/i;
+const DONE_STRONG = /办完了|做完了|弄好了|搞定了|完成了|已经交了|已经发了|发你了|发过去了|交完了|收到了|已收到|签完了|交上去了|已(?:经)?提交|结项了|不用再|结束了|已交付|这边是.{0,8}(?:作品|初稿|终稿|成片|报告|表格|文件|方案)|OK\s*差不多|差不多这样|好[，,\s]?我知道了|确认好了|通过了/i;
 const ATTENDANCE_TODO_RE = /(?:去|到|来|回)(?:上(?:早|中|晚|夜|全|半)?班|值(?:早|晚|夜)?班|坐班|上课|开会|工位|公司|办公室|教室|实验室|见|找|吃饭|聚餐|参加)|(?:上(?:早|中|晚|夜|全|半)?班|值(?:早|晚|夜)?班|坐班|上课|开会)(?!前|后|时|期间|路上|顺路|表|名单|安排|群)/;
 const OWNER_ARRIVAL_STRONG = /(?<![不没别未])(?:已经?来了|来了|已经?到了|到了|已到|到[^\n，,。]{0,6}门口了?|在[^\n，,。]{0,6}门口|[\u4e00-\u9fffA-Za-z0-9]{1,6}门口(?:了)?$|在工位|在办公室|坐着了)/;
 const EVENT_ENDED_STRONG = /(?<![不没别未])(?:下班了|下课了|散会了|开完了|上完了|值完班了?)/;
@@ -203,6 +204,13 @@ export function extractTopicKeywords(texts: readonly string[], exclude: readonly
 }
 
 const TOPIC_GROUP_TASK_CUE = /改|版|发|传|交|定|稿|做|弄|页|片|图|表|价|钱|时间|截止|联系|对接|思路|大纲|需求|素材|要求|模板|进度|ddl|ppt|pdf|doc|xls/i;
+const EXAM_TODO_TOPIC_RE = /(?:考试|测验|小测|笔试|机考|口试|监考)/;
+const EXAM_GIST_ANCHOR_RE = /(?:考试|考场|笔试|机考|口试|监考|开考|交卷|收卷|改卷|几号考|考[\u4e00-\u9fff]{1,4}|准考证|补考|缓考|[A-Z]\d{2,4})/i;
+
+function fmtYmdHm(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "时间未知";
+  return `${appDayKey(ms)} ${appHm(ms)}`;
+}
 
 export interface RawCrossSegment {
   id: string;
@@ -332,6 +340,7 @@ export function selectCrossChannelEvidence(params: {
   }
 
   const topicKeywords = extractTopicKeywords([todo.what, card.title], [...activeChats, ...baseEntities]);
+  const isExamTodo = EXAM_TODO_TOPIC_RE.test(todo.what);
   if (topicKeywords.length && hop2.length < 5) {
     const topicCutoff = createdMs > 0 ? createdMs - 30 * 60_000 : hop1MinAt - 2 * 3_600_000;
     const topicGroups = pool
@@ -339,9 +348,10 @@ export function selectCrossChannelEvidence(params: {
       .filter((s) => {
         const labelLow = s.label.toLowerCase();
         const hitLong = topicKeywords.some((kw) => kw.length >= 3 && labelLow.includes(kw));
-        if (hitLong) return true;
+        if (hitLong) return !isExamTodo || EXAM_GIST_ANCHOR_RE.test(`${s.label} ${s.gist}`);
         const hitShort = topicKeywords.some((kw) => kw.length === 2 && labelLow.includes(kw));
         if (!hitShort) return false;
+        if (isExamTodo) return EXAM_GIST_ANCHOR_RE.test(s.gist);
         const gistLow = s.gist.toLowerCase();
         return topicKeywords.some((kw) => gistLow.includes(kw)) || TOPIC_GROUP_TASK_CUE.test(s.gist);
       })
@@ -491,29 +501,36 @@ export const CARD_REFINE_SYSTEM = `你是主人的跨渠道事项综合裁判。
    · 仅当跨源证据**明确证明**当前阶段的待办事项已经办完（done）或明确取消不再需要做（cancelled）；
    · 对于「去上班 / 去值班 / 去开会 / 去某处见面」等纯到场类待办（不含提交/发文件/汇报等独立交付）：若主人已在到点前后明确发消息表示已出发/到场（「来了」「到了」「在某楼门口」「已坐着了」「下班了」），且事后无对方催问未到或取消记录，可判为 closeState="done"；
    · 若当前阶段交付/报价/确认已经全部完成，但对话明确转入「等待对方下一次派单、发正式素材、下月通知或审批结果」的长线等待状态：请对当前已完成阶段返回 action="close", closeState="done"，并在 nextWatch 里填 {"what":"等待……（10~32字）","lookFor":"对方发来……（10~45字）","keywords":["具体词1","具体词2","具体词3"]}，让系统收掉已完成待办并把「一直盯」切到下一阶段继续守候；没有后续要等的消息时 nextWatch 填 null；
+   · 考试、监考、上课、开会、答辩、面试、就诊、出行、值班等尚未到点的未来日程（当前时间早于到点时间），绝不能标为 closeState="done"（仅在明确通知取消时才可标 cancelled）；严禁混淆跨年月份（如 2027-01-08 绝不是 2026-12-08），也严禁把「默认那周就结束了 / 本来以为这周结束」这类假设或周期推算误判成已完成；
    · 还在推进中、只是商量、延期、改范围、只完成了一部分，或对方在无关私聊里只是说**他自己组内/公司/那边的同类事情取消**（并非主人这条待办），绝不能标 close，应按 refine 更新或 keep。`;
 
 export function cardRefineUser(
   todo: Pick<TodoRow, "what" | "dueAt" | "createdAt" | "originNote">,
   cardTitle: string,
   items: readonly RefineEvidence[],
+  now = Date.now(),
 ): string {
   const created = Date.parse(todo.createdAt || "");
-  const dueText = todo.dueAt ? appMdHm(Date.parse(todo.dueAt)) : "未定时间";
+  const dueMs = todo.dueAt ? Date.parse(todo.dueAt) : Number.NaN;
+  const dueStatus = Number.isFinite(dueMs) && dueMs > now + 15 * 60_000
+    ? `（尚未到点，距今约 ${Math.max(1, Math.round((dueMs - now) / 86_400_000))} 天；未到点的固定日程严禁标 done）`
+    : "";
+  const dueText = Number.isFinite(dueMs) ? `${fmtYmdHm(dueMs)}${dueStatus}` : "未定时间";
   const origLines = (todo.originNote || "").split(/\r?\n/).slice(0, 3).join(" / ").slice(0, 220);
   const divStr = formatDivisionForPrompt(ledgerFromTodo(todo.what, todo.originNote || ""));
   const decodedClaims = claimHints(items.map((it) => it.text));
   return [
+    `当前时间：${fmtYmdHm(now)}`,
     `当前挂着的待办：${todo.what}`,
     divStr ? `已知分工归属：${divStr}（未经主人同意接受或最新抽签改派，严禁把他人部分内容、他人下游环节或他人截止时间混入主人待办）` : "",
     decodedClaims.length ? `代码对出来的编号认领与抽签结果（严格按最新这一项更新负责范围，选项号 ≠ 第几部分）：\n${decodedClaims.map((c) => `  · ${c}`).join("\n")}` : "",
     "若交付已经完成、还有后续环节，保留剩下的环节。已完成的步骤不得因旧通知或历史标题重新写回。",
-    `当前到点时间：${dueText}${Number.isFinite(created) ? `｜建于 ${appMdHm(created)}` : ""}`,
+    `当前到点时间：${dueText}${Number.isFinite(created) ? `｜建于 ${fmtYmdHm(created)}` : ""}`,
     origLines ? `原始出处：${origLines}` : "",
     `所属事件卡：${cardTitle}`,
     "",
     "按时间排序的跨来源证据：",
-    ...items.map((it, idx) => `[${idx + 1}] [${it.atMs ? appMdHm(it.atMs) : "时间未知"}] (${it.where}) ${it.text}`),
+    ...items.map((it, idx) => `[${idx + 1}] [${it.atMs ? fmtYmdHm(it.atMs) : "时间未知"}] (${it.where}) ${it.text}`),
   ].filter(Boolean).join("\n");
 }
 
@@ -572,6 +589,12 @@ export function parseCardRefine(
       }
     }
     if (closeState === "done" && insufficientSessionEvidence(todo, quote)) return { action: "keep" };
+    if (closeState === "done" && isFutureFixedScheduleBlockedFromDone(todo, now, matchedItem.atMs)) {
+      return { action: "keep" };
+    }
+    if (closeState === "done" && isAssumedOrPeriodEndPhrase(quote)) {
+      return { action: "keep" };
+    }
     const dueMs = todo.dueAt ? Date.parse(todo.dueAt) : Number.NaN;
     const msgAt = matchedItem.atMs || 0;
     const pastArrivalWindow = Number.isFinite(dueMs)
@@ -712,7 +735,7 @@ export async function refineTodosFromCards(d: RefineDeps): Promise<{ refined: nu
     checked++;
     const raw = await d.judge({
       system: CARD_REFINE_SYSTEM,
-      user: cardRefineUser(todo, card.title, items),
+      user: cardRefineUser(todo, card.title, items, d.now),
       maxTokens: 240,
       temperature: 0,
       json: true,

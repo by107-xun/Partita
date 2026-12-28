@@ -486,3 +486,39 @@ export function isUnclaimedDivisionPlaceholderTodo(what: string): boolean {
   if (/(?:领取|认领|待选|待抽签|待分配)/.test(w) && MULTI_OPTION_DIVISION_PAREN_RE.test(w)) return true;
   return false;
 }
+
+const FIXED_TIME_EVENT_RE = /(?:考试|测验|小测|笔试|机考|口试|监考|答辩|面试|讲座|听报告|值(?:早|中|晚|夜)?班|坐班|上(?:早|中|晚|夜|全|半)?班|上课|开会|例会|组会|就诊|看病|复诊|体检|接种|航班|高铁|火车|动车|登机|乘车|演出|音乐会|看电影|见面|碰头|聚餐|约会)/;
+const PRE_EVENT_DELIVERABLE_RE = /(?:提交|上交|交(?:上去|给|完|一下)?|发送?|发给|转发|报名|预约|买票|购票|抢票|订票|订座|打印|制作|撰写|起草|写完?|做(?:完|好)?(?:PPT|ppt|报告|论文|材料|文档|表|作业|题)|复习|预习|准备(?:材料|文档|PPT|讲稿|简历|题目)|寄|取|领|核对|汇总|整理|修改|改稿)/i;
+const ASSUMED_OR_PERIOD_END_RE = /(?:(?:默认|以为|觉得|猜|估计|算|应该|大概|可能|如果|要是|假如|本来|原本|打算|准备|计划)[^，,。！？!?\n]{0,18}(?:结束了|完了|搞定了|完成了))|(?:(?:那周|这周|下周|这星期|下星期|学期|寒假|暑假|这个月|这学期|那学期|那天|那阵|考试周)就?结束了)/;
+
+/**
+ * 未来定点日程（考试/监考/开会/上课/答辩/面试/出行/值班/就诊等非前置交付类事项）：
+ * 1) 当前时间尚未到达开始时间前，绝不允许自动标为 done（仅明确取消时允许 cancelled）；
+ * 2) 远早于日程发生时间（> 2 小时前）的历史聊天原话，绝不能作为该日程已完成的依据。
+ */
+export function isFutureFixedScheduleBlockedFromDone(
+  todo: { what: string; dueAt?: string; discharge?: string },
+  nowMs: number,
+  evidenceAtMs?: number,
+): boolean {
+  const dueMs = todo.dueAt ? Date.parse(todo.dueAt) : Number.NaN;
+  if (!Number.isFinite(dueMs)) return false;
+  const w = String(todo.what || "").trim();
+  if (!w) return false;
+  if (!FIXED_TIME_EVENT_RE.test(w) || PRE_EVENT_DELIVERABLE_RE.test(w)) return false;
+  if (nowMs < dueMs - 15 * 60_000) return true;
+  if (evidenceAtMs && Number.isFinite(evidenceAtMs) && evidenceAtMs > 0 && evidenceAtMs < dueMs - 2 * 3_600_000) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * 拦截假设/推测/周期结束型「结束了」（如「我看八号考英语就默认那周就结束了」「本来以为这周就结束了」），
+ * 防止裸匹配 `结束了` 误将未发生的日程或待办直接销账。
+ */
+export function isAssumedOrPeriodEndPhrase(quote: string): boolean {
+  const q = String(quote || "").trim();
+  if (!q) return false;
+  return ASSUMED_OR_PERIOD_END_RE.test(q);
+}

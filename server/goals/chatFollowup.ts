@@ -1,6 +1,7 @@
 import { cleanWhat, WHAT_MIN_OVERLAP, whatOverlap } from "../judge/todoJudge";
 import { clearPendingIf } from "../state/askState";
 import { closeTodo, editTodo, todoById, lastManualDecisionAt, lastTaskChangeAt, openTodos, reopenedByOwner, setTodoTimeFromCard } from "../todos";
+import { isAssumedOrPeriodEndPhrase, isFutureFixedScheduleBlockedFromDone } from "../todoLogic";
 import { pendingOffers, resolveOfferItem } from "../screenrec/offers";
 import { openEventOffers, otherTookIt, retireEventOffer } from "./eventOffers";
 import { chatLabelOf, completionIsConditional, directInfoSubmissionLine, sentAndAckedSince, sharesActionVerbDone } from "./ownDone";
@@ -1206,6 +1207,8 @@ export function parseFollowups(
   const allCtx = [...before, ...points];
   return out.filter(f => {
     if (f.state !== "done") return true;
+    if (isFutureFixedScheduleBlockedFromDone({ what: f.item.what, dueAt: f.item.dueAt }, now, f.evidenceAt ?? saidAt)) return false;
+    if (isAssumedOrPeriodEndPhrase(f.quote)) return false;
     if (auxiliaryStepCannotDischargeCore(f.item.what, f.quote, allCtx)) return false;
     if (deliveryMilestone(f.item.what) && (ownSentFiles(points).length || isReceivedLine(f.quote))) return false;
     if (f.item.kind === "todo" && taskConditions(f.item).remaining) {
