@@ -744,3 +744,81 @@ test("🛡️ 未来定点日程（如跨年考试）未到点禁止标 done，�
   assert.equal(cross.some((e) => e.where.includes("学术外语")), false, "无关的报告小组群不得混入考试待办");
   assert.equal(cross.some((e) => e.where.includes("外语通知群")), true, "真正含考场/准考证信息的通知群应保留");
 });
+
+test("🛡 事件精炼防跨课串污染与核心义务抹除：绝不把课堂汇报降级成纯PPT筹备，也绝不混入别课线索或无关短信", () => {
+  const mockTT = [
+    { id: "c1", weekday: 3, start: "09:55", end: "11:45", course: "行业法规实务1班", source: "手打" as const, createdAt: 1 },
+    { id: "c2", weekday: 4, start: "13:30", end: "15:10", course: "星图技术评估1班", source: "手打" as const, createdAt: 1 },
+  ];
+  const regPresTodo = mkTodo({
+    id: 801,
+    what: "行业法规实务21组汇报：到场纸质手签",
+    dueAt: "2026-12-30T01:55:00.000Z",
+    origin: "extracted",
+    discharge: "at_time",
+    createdAt: "2026-12-09T03:00:00.000Z",
+    originNote: "微信原话（微信群「行业法规实务小组」，2026/12/9 11:00）：下周开始汇报，需来手签",
+  });
+
+  // 1) Cross-course evidence filter blocks foreign course chats even with shared classmate, and blocks unrelated SMS
+  const filtered = collectRefineEvidence(
+    {
+      sources: [
+        { key: "s1", kind: "ask", title: "行业法规实务21组汇报", quote: "记得带讲稿来手签", where: "微信群「行业法规实务小组」", atMs: Date.parse("2026-12-28T04:00:00Z"), said: "yes" },
+        { key: "s2", kind: "ask", title: "星图技术评估1班文献组任务", quote: "1月1日前重进星图技术评估群领文献任务", where: "微信·队友甲", atMs: Date.parse("2026-12-28T05:00:00Z"), said: "open" },
+        { key: "s3", kind: "event", title: "汽车报废更新补贴政策倒计时", quote: "2026年汽车报废更新补贴政策倒计时", where: "notify·信息", atMs: Date.parse("2026-12-29T11:00:00Z"), said: "open" },
+      ],
+    },
+    [],
+    undefined,
+    { todoCourses: ["行业法规实务"], entries: mockTT },
+  );
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].key, "src:s1");
+
+  // 2) parseCardRefine must reject downgrading live presentation into PPT-only prep (erasing 汇报/手签)
+  const items = [
+    {
+      key: "seg:ppt",
+      atMs: Date.parse("2026-12-29T04:30:00Z"),
+      where: "微信·队友甲",
+      text: "队友甲：我改了一下行业法规实务的PPT，你帮我看下讲稿",
+      kind: "segment" as const,
+    },
+  ];
+  const downgradeRaw = JSON.stringify({
+    action: "refine",
+    what: "配合队友甲完成行业法规实务 PPT 及讲稿",
+    summary: "结合队友消息改为完成PPT和讲稿",
+    evidenceIdx: [1],
+    quote: "我改了一下行业法规实务的PPT，你帮我看下讲稿",
+  });
+  assert.equal(
+    parseCardRefine(downgradeRaw, regPresTodo, items, Date.parse("2026-12-29T05:00:00Z"), () => false, [], mockTT).action,
+    "keep",
+    "严禁把课堂汇报/到场手签待办精炼降级成纯PPT筹备（否则发完PPT会误销整场汇报）",
+  );
+
+  // 3) parseCardRefine must reject erasing written report obligation from paper-submission todo
+  const paperTodo = mkTodo({
+    id: 802,
+    what: "完成行业法规实务文字版报告及纸质版，1月8日前提交",
+    dueAt: "2027-01-08T15:59:00.000Z",
+    origin: "extracted",
+    discharge: "at_time",
+    createdAt: "2026-12-23T09:00:00.000Z",
+  });
+  const erasePaperRaw = JSON.stringify({
+    action: "refine",
+    what: "12月30日前配合队友甲完成行业法规实务 PPT",
+    dueWhen: "12月30日",
+    summary: "改为准备PPT",
+    evidenceIdx: [1],
+    quote: "我改了一下行业法规实务的PPT，你帮我看下讲稿",
+  });
+  assert.equal(
+    parseCardRefine(erasePaperRaw, paperTodo, items, Date.parse("2026-12-29T05:00:00Z"), () => false, [], mockTT).action,
+    "keep",
+    "严禁抹除文字版报告提交义务",
+  );
+});

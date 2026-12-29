@@ -689,6 +689,17 @@ const FUTURE_EVENT_HEAD_RE = /(?:汇报|答辩|展示|演讲|开会|例会|组�
 const PURE_PREP_TAIL_RE = /^(?:基于[^，,；;。]{0,14})?(?:完成|制作|准备|整理|汇总|补充|写好?|做|发|提交).{0,36}(?:PPT|pptx?|幻灯片|课件|讲稿|文档|材料|表格|报告|封面|分工|第?[一二三四五六七八九十\d\-–—]+部分)/i;
 const UNFINISHED_LIVE_IN_TAIL_RE = /(?:上台|主讲|演讲|答辩|到场|签到|参会|参加|出差|监考|巡考|带电脑|携带)/;
 
+const OWNER_LIVE_ROLE_IN_NOTE_RE = /(?:本人|我)(?:负责|担任|来|要).{0,12}(?:上台|汇报|主讲|演讲|答辩|到场|手签)|(?:汇报人|主讲人|演讲人)[：:]\s*(?:本人|我)/;
+
+export function ownerHasRemainingLiveObligation(
+  item: Pick<FollowItem, "what" | "division" | "originNote">,
+): boolean {
+  if (!stripCompletedPrepClause(item.what)) return false;
+  if (item.division?.ownerSlots.has("role:present")) return true;
+  if (OWNER_LIVE_ROLE_IN_NOTE_RE.test(item.originNote ?? "")) return true;
+  return false;
+}
+
 export function stripCompletedPrepClause(what: string): string | null {
   const m = /^([^：:]{3,28})[：:]\s*(.+)$/.exec(String(what || "").trim());
   if (!m) return null;
@@ -1148,6 +1159,7 @@ export function parseFollowups(
   const allowSilentGroupSubmit = !hasExplicitDeliveryText && batchFiles.length > 0 && isGroupSource(from);
   const isFutureCompoundPrep = (it: FollowItem): boolean => {
     if (!stripCompletedPrepClause(it.what)) return false;
+    if (!ownerHasRemainingLiveObligation(it)) return false;
     if (isFutureFixedScheduleBlockedFromDone({ what: it.what, dueAt: it.dueAt }, now, saidAt)) return true;
     const dueMs = it.dueAt ? Date.parse(it.dueAt) : Number.NaN;
     return Number.isFinite(dueMs) && dueMs > now + 15 * 60_000;

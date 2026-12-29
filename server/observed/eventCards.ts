@@ -58,7 +58,9 @@ export interface EventCard {
 }
 
 export function cardCourses(c: Pick<EventCard, "title" | "sources">, entries: readonly TimetableEntry[] = timetable()): string[] {
-  return courseNamesOf([c.title, ...c.sources.map((s) => `${s.title} ${s.quote} ${s.where}`)].join(" "), entries);
+  const fromTitle = courseNamesOf(c.title, entries);
+  if (fromTitle.length) return fromTitle;
+  return courseNamesOf(c.sources.map((s) => `${s.title} ${s.quote} ${s.where}`).join(" "), entries);
 }
 function sourceCourses(s: Pick<CardSource, "title" | "quote" | "where">, entries: readonly TimetableEntry[] = timetable()): string[] {
   return courseNamesOf(`${s.title} ${s.quote} ${s.where}`, entries);
@@ -259,7 +261,17 @@ export async function confirmJoins(groups: readonly CardGroup[], cards: readonly
     const hostMatterText = cardMatterText(host);
     const keep: number[] = [], drop: number[] = [];
     for (const k of g.freshIdx) {
-      if (coursesConflict(hostCourses, sourceCourses(fresh[k], entries))) { drop.push(k); continue; }
+      const srcCourseList = sourceCourses(fresh[k], entries);
+      if (coursesConflict(hostCourses, srcCourseList)) { drop.push(k); continue; }
+      if (
+        hostCourses.length > 0
+        && srcCourseList.length === 0
+        && /^(?:notify[·:]|手机通知|通知)/i.test(fresh[k].where ?? "")
+        && !hostCourses.some((cn) => `${fresh[k].title} ${fresh[k].quote}`.includes(cn))
+      ) {
+        drop.push(k);
+        continue;
+      }
       if (matters.length && mattersConflict(hostMatterText, `${fresh[k].title} ${fresh[k].quote} ${fresh[k].where}`, matters, fresh[k].atMs)) { drop.push(k); continue; }
       if (STALE_UNREAD_IMAGE_RE.test((fresh[k].quote ?? "").trim()) && Math.abs(fresh[k].atMs - host.endAt) > STALE_IMAGE_GAP_MS) { drop.push(k); continue; }
       const raw = await judge({ system: CARD_JOIN_SYSTEM, user: cardJoinUser(host, fresh[k], entries), maxTokens: 40, json: true, temperature: 0 }).catch(() => "");

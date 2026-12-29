@@ -9,6 +9,9 @@ import { isAssumedOrPeriodEndPhrase, isFutureFixedScheduleBlockedFromDone } from
 import { claimHints } from "../goals/eventOffers";
 import { expandChatEvidenceLines, forbiddenPeerDivisionMutation, formatDivisionForPrompt, ledgerFromTodo } from "../goals/taskDivision";
 import type { FoundMaterial } from "./materialsRun";
+import { courseNamesOf, coursesConflict } from "./materials";
+import { timetable } from "../schedule/store";
+import type { TimetableEntry } from "../schedule/logic";
 
 export interface RefineCardSource {
   key: string;
@@ -240,6 +243,24 @@ function isLowSignalSegment(gist: string): boolean {
   return flat(gist).length < 4;
 }
 
+const REFINE_LIVE_OBLIGATION_RE = /(?:上台|汇报|答辩|演讲|到场|纸质手签|手签|监考|巡考|考试|面试)/;
+const REFINE_WRITTEN_REPORT_RE = /(?:文字版报告|书面报告|研究报告|课程论文|小论文|实验报告|课程报告|纸质版报告)/;
+const REFINE_CANCEL_OR_SWAP_RE = /(?:取消|不用|改为只|只需|不再|改由他人|别人汇报|换成.{0,6}汇报|换人)/;
+const REFINE_RESCHEDULE_CUE_RE = /(?:改到|改成|改在|改为|改期|推迟|顺延|延后|延到|提前到|挪到|换到|调到|调整到)/;
+const UNRELATED_SMS_NOISE_RE = /(?:汽车报废|补贴政策|营商环境评价|流量包|话费|信用卡|账单|验证码)/;
+
+function todoPrimaryCourses(
+  todo: Pick<TodoRow, "what"> & { originNote?: string },
+  entries?: readonly TimetableEntry[],
+): string[] {
+  const tt = entries ?? (() => { try { return timetable(); } catch { return []; } })();
+  if (!tt.length) return [];
+  const fromWhat = courseNamesOf(todo.what, tt);
+  if (fromWhat.length) return fromWhat;
+  const firstLine = String(todo.originNote ?? "").split(/\r?\n/)[0] ?? "";
+  return courseNamesOf(firstLine, tt);
+}
+
 export function selectCrossChannelEvidence(params: {
   card: Pick<CardForRefine, "title" | "sources" | "direct">;
   todo: Pick<TodoRow, "what" | "createdAt" | "originNote">;
@@ -248,9 +269,12 @@ export function selectCrossChannelEvidence(params: {
   chatNameOf: (where: string) => string;
   matcher: (seg: { channel: string; label: string; people: string[]; text: string }, chats: readonly string[], entities: readonly string[]) => boolean;
   maxTotal?: number;
+  entries?: readonly TimetableEntry[];
 }): RefineEvidence[] {
   const { card, todo, segments, skipIds, chatNameOf, matcher } = params;
   const maxTotal = params.maxTotal ?? 12;
+  const tt = params.entries ?? (() => { try { return timetable(); } catch { return []; } })();
+  const todoCourses = todoPrimaryCourses(todo, tt);
   const createdMs = Date.parse(todo.createdAt || "") || 0;
   const activeCutoff = createdMs > 0 ? createdMs - 3 * 86_400_000 : 0;
 
@@ -286,7 +310,9 @@ export function selectCrossChannelEvidence(params: {
     (!skipIds || !skipIds.has(s.id))
     && s.channel !== "media"
     && (createdMs === 0 || s.at >= createdMs - 3_600_000)
-    && !isLowSignalSegment(s.gist),
+    && !isLowSignalSegment(s.gist)
+    && !(todoCourses.length > 0 && coursesConflict(todoCourses, courseNamesOf(`${s.label} ${s.gist}`, tt)))
+    && !(todoCourses.length > 0 && s.channel === "notify" && UNRELATED_SMS_NOISE_RE.test(s.gist)),
   );
 
   const primaryOrigin = pool
@@ -379,7 +405,14 @@ export function collectRefineEvidence(
   card: Pick<CardForRefine, "sources" | "direct" | "files" | "filesDone">,
   extra: readonly RefineEvidence[] = [],
   excludeSourceKeys?: ReadonlySet<string>,
+  courseFilter?: { todoCourses: readonly string[]; entries: readonly TimetableEntry[] },
 ): RefineEvidence[] {
+  const conflictsCourse = (where: string, text: string): boolean => {
+    if (!courseFilter || !courseFilter.todoCourses.length) return false;
+    if (coursesConflict(courseFilter.todoCourses, courseNamesOf(`${where} ${text}`, courseFilter.entries))) return true;
+    if (/^(?:notify[·:]|手机通知|通知)/i.test(where) && UNRELATED_SMS_NOISE_RE.test(text)) return true;
+    return false;
+  };
   const raw: RefineEvidence[] = [];
   for (const s of card.sources) {
     if (s.said === "no" || excludeSourceKeys?.has(s.key)) continue;
@@ -387,6 +420,7 @@ export function collectRefineEvidence(
     if (q && OPAQUE_IMAGE_ONLY.test(q)) continue;
     const text = [s.title, q && q !== s.title ? `原话：${q}` : ""].filter(Boolean).join("｜");
     if (!text) continue;
+    if (conflictsCourse(s.where || "", text)) continue;
     raw.push({
       key: `src:${s.key}`,
       atMs: s.atMs || 0,
@@ -401,6 +435,7 @@ export function collectRefineEvidence(
     if (q && OPAQUE_IMAGE_ONLY.test(q)) continue;
     const text = [d.use ? `用途/变化：${d.use}` : "", q ? `原话：${q}` : ""].filter(Boolean).join("｜");
     if (!text) continue;
+    if (conflictsCourse(d.where || "", text)) continue;
     raw.push({
       key: `mat:${d.segId}`,
       atMs: d.atMs || 0,
@@ -412,6 +447,7 @@ export function collectRefineEvidence(
   for (const e of extra) {
     const t = (e.text || "").trim();
     if (!t || OPAQUE_IMAGE_ONLY.test(t)) continue;
+    if (conflictsCourse(e.where || "", t)) continue;
     raw.push({ ...e, text: t.slice(0, 460) });
   }
   for (const f of (card.files ?? []).slice(0, 3)) {
@@ -541,6 +577,7 @@ export function parseCardRefine(
   now: number,
   isReopened: (id: number) => boolean = reopenedByOwner,
   aliases: readonly string[] = [],
+  entries?: readonly TimetableEntry[],
 ): CardRefineDecision {
   let j: {
     action?: unknown;
@@ -643,6 +680,18 @@ export function parseCardRefine(
 
   const what = String(j.what ?? "").replace(/\s+/g, " ").trim().slice(0, 55);
   if (what.length < 6) return { action: "keep" };
+  const tt = entries ?? (() => { try { return timetable(); } catch { return []; } })();
+  const oldCourses = todoPrimaryCourses(todo, tt);
+  const newCourses = tt.length ? courseNamesOf(what, tt) : [];
+  if (oldCourses.length > 0 && newCourses.length > 0 && coursesConflict(oldCourses, newCourses)) {
+    return { action: "keep" };
+  }
+  if (REFINE_LIVE_OBLIGATION_RE.test(todo.what) && !REFINE_LIVE_OBLIGATION_RE.test(what) && !REFINE_CANCEL_OR_SWAP_RE.test(quote)) {
+    return { action: "keep" };
+  }
+  if (REFINE_WRITTEN_REPORT_RE.test(todo.what) && !REFINE_WRITTEN_REPORT_RE.test(what) && !REFINE_CANCEL_OR_SWAP_RE.test(quote)) {
+    return { action: "keep" };
+  }
   const divBlock = forbiddenPeerDivisionMutation({
     oldWhat: todo.what,
     newWhat: what,
@@ -677,6 +726,19 @@ export function parseCardRefine(
     const fromWhat = resolveRefinedDue(what, now);
     if (fromWhat && fromWhat !== todo.dueAt) {
       dueAt = fromWhat;
+    }
+  }
+  if (dueAt && todo.dueAt) {
+    const oldMs = Date.parse(todo.dueAt);
+    const newMs = Date.parse(dueAt);
+    if (
+      Number.isFinite(oldMs)
+      && Number.isFinite(newMs)
+      && Math.abs(newMs - oldMs) >= 2 * 86_400_000
+      && !REFINE_RESCHEDULE_CUE_RE.test(quote)
+      && !REFINE_RESCHEDULE_CUE_RE.test(matchedItem.text)
+    ) {
+      dueAt = undefined;
     }
   }
   const sameMeaning = normWhat(what) === normWhat(todo.what);
@@ -727,7 +789,14 @@ export async function refineTodosFromCards(d: RefineDeps): Promise<{ refined: nu
     if (!card) continue;
 
     const extra = d.extraEvidence ? d.extraEvidence(card, todo) : [];
-    const items = collectRefineEvidence(card, extra, d.invalidSourceKeys);
+    const ttEntries = (() => { try { return timetable(); } catch { return []; } })();
+    const tCourses = todoPrimaryCourses(todo, ttEntries);
+    const items = collectRefineEvidence(
+      card,
+      extra,
+      d.invalidSourceKeys,
+      tCourses.length ? { todoCourses: tCourses, entries: ttEntries } : undefined,
+    );
     const prevSig = card.todoRefinedSigs?.[String(todo.id)];
     const check = needsRefine(todo, items, prevSig);
     if (!check.run) continue;

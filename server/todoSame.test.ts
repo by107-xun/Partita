@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { JudgeChat } from "./judge/JudgeChat";
-import { SAME_TODO_SYSTEM, distinctCourseActivityConflict, findSameTodo, fromNote, listSame, parseSame, pickSame, planPicks, sameTodoUser, topSimilar, type PoolRef, type TodoForSame } from "./todoSame";
+import { SAME_TODO_SYSTEM, distinctCourseActivityConflict, distinctCourseNameConflict, distinctDivisionSlotConflict, distinctMilestoneObligationConflict, findSameTodo, fromNote, listSame, parseSame, pickSame, planPicks, sameTodoUser, topSimilar, type PoolRef, type TodoForSame } from "./todoSame";
 
 function fakeJudge(same: (fresh: string, cand: string) => boolean, calls: string[] = []): JudgeChat {
   return async ({ user }) => {
@@ -449,4 +449,52 @@ test("📅 多场次排班待办（不同日期+精确钟点）绝不在同批�
   // 即使判重模型误判为同一条（返回 index 0），不同日期的精确排班场次也必须全部保留
   const plan = await planPicks(picks, [], async () => 0, "微信群「26级学生骨干群」");
   assert.equal(plan.kept.length, 2, "1月4日与1月6日两场巡考不得合并");
+});
+
+test("🛡 期末周相近事项防误合并铁律：不同课程、现场汇报 vs 文字版报告、互斥分工区间一律硬拦截", async () => {
+  const alwaysSameJudge: JudgeChat = async () => '{"same": 1}';
+  const mockTT = [
+    { id: "c1", weekday: 2, start: "18:30", end: "20:50", course: "星图体制与政策1班", source: "手打" as const, createdAt: 1 },
+    { id: "c2", weekday: 4, start: "13:30", end: "15:10", course: "星图技术评估1班", source: "手打" as const, createdAt: 1 },
+    { id: "c3", weekday: 3, start: "09:55", end: "11:45", course: "行业法规实务1班", source: "手打" as const, createdAt: 1 },
+  ];
+
+  // 1) 不同课程（「星图技术评估」vs「星图体制与政策」）绝不合并
+  const policyPres: TodoForSame = {
+    what: "12.29星图体制与政策18组汇报：本人负责第二章上台",
+    dueAt: "2026-12-29T10:30:00.000Z",
+    from: "微信群「星图体制与政策18小组」",
+  };
+  const techEvalPpt: TodoForSame = {
+    what: "星图技术评估汇报PPT：顺手帮队友生成一份",
+    dueAt: "2026-12-29T11:14:00.000Z",
+    from: "微信·队友甲",
+  };
+  assert.equal(distinctCourseNameConflict(techEvalPpt, policyPres, mockTT), true);
+  assert.equal(await listSame(techEvalPpt, [policyPres], alwaysSameJudge, mockTT), -1);
+  assert.equal(await pickSame(techEvalPpt, [policyPres], alwaysSameJudge, mockTT), -1);
+
+  // 2) 同课但不同里程碑（12/30 课堂汇报手签 vs 1/8 提交文字版小论文报告）绝不合并
+  const regPres: TodoForSame = {
+    what: "行业法规21组汇报：PPT讲稿已发群，到场纸质手签",
+    dueAt: "2026-12-30T01:55:00.000Z",
+    from: "微信群「行业法规小组」",
+  };
+  const regPaper: TodoForSame = {
+    what: "完成行业法规小组文字版报告（含PPT内容小论文）及纸质版，1月8日前提交",
+    dueAt: "2027-01-08T15:59:00.000Z",
+    from: "微信群「行业法规小组」",
+  };
+  assert.equal(distinctMilestoneObligationConflict(regPaper, regPres), true);
+  assert.equal(await listSame(regPaper, [regPres], alwaysSameJudge, mockTT), -1);
+
+  // 3) 同课互斥分工区间（第 1-3 部分 vs 第 7-9 部分）绝不合并；抽签改派仍允许合并
+  const part13: TodoForSame = { what: "星图技术评估 1 班汇报：完成 PPT 第 1-3 部分及封面制作" };
+  const part79: TodoForSame = { what: "完成星图技术评估 PPT 第 7-9 部分制作并上传群内" };
+  assert.equal(distinctDivisionSlotConflict(part79, part13), true);
+  assert.equal(await listSame(part79, [part13], alwaysSameJudge, mockTT), -1);
+
+  const lotterySwap: TodoForSame = { what: "按抽签结果负责星图技术评估 PPT 第 1-3 部分", quote: "我抽中选项1，改为负责1-3部分" };
+  const oldPart5: TodoForSame = { what: "星图技术评估 PPT 第 5 部分制作" };
+  assert.equal(distinctDivisionSlotConflict(lotterySwap, oldPart5), false, "明确抽签改派允许合并升级");
 });

@@ -1370,6 +1370,7 @@ test("📤 跨批/跨同课群发 PPT + 交付说明：自动结项纯制作待�
       hasDue: true,
       dueAt: "2026-12-31T05:30:00.000Z",
       crossChat: true,
+      originNote: "分工确认：本人负责上台汇报及 PPT 第 1-3 部分",
     },
     {
       ref: 3,
@@ -1455,7 +1456,8 @@ test("📤 群聊静默裸传分工 PPT 与队友代传本人成品 PPT：精准
     },
   ];
 
-  // 1) Silent bare group PPT upload (no accompanying text message) -> strips prep clause on #921 only
+  // 1) Silent bare group PPT upload (no accompanying text message):
+  //    PPT-only contributor (no owner stage/presentation role) -> closes #921 directly as done!
   const silentBare = parseFollowups(
     '{"followups":[]}',
     ["我（主人自己） 发来文件：第一部分_封面分工及1-3部分_林小橙.pptx"],
@@ -1466,8 +1468,25 @@ test("📤 群聊静默裸传分工 PPT 与队友代传本人成品 PPT：精准
   );
   assert.equal(silentBare.length, 1);
   assert.equal(silentBare[0].item.ref, 1);
-  assert.equal(silentBare[0].state, "detail");
-  assert.equal(silentBare[0].what, "星图技术评估 1 班汇报（PPT 已提交）");
+  assert.equal(silentBare[0].state, "done", "本人仅负责 PPT 制作（非上台主讲）时，群内上传对应分工成品即直接结项");
+
+  // 1b) If owner IS also presenting on stage (originNote has 本人负责上台汇报), keep future presentation via detail strip!
+  const presenterItems: FollowItem[] = [
+    { ...items[0], originNote: "分工确认：本人负责上台汇报，先做 PPT 第 1-3 部分" },
+    ...items.slice(1),
+  ];
+  const silentBarePresenter = parseFollowups(
+    '{"followups":[]}',
+    ["我（主人自己） 发来文件：第一部分_封面分工及1-3部分_林小橙.pptx"],
+    presenterItems,
+    SAID,
+    NOW,
+    "微信群「星图技术评估PPT」",
+  );
+  assert.equal(silentBarePresenter.length, 1);
+  assert.equal(silentBarePresenter[0].item.ref, 1);
+  assert.equal(silentBarePresenter[0].state, "detail");
+  assert.equal(silentBarePresenter[0].what, "星图技术评估 1 班汇报（PPT 已提交）");
 
   // 2) Draft filename in silent bare upload must NOT close/strip
   const silentDraft = parseFollowups(

@@ -7,7 +7,7 @@ import { appHm } from "../timezone";
 import { buildGroundingPacket, formatGroundingForPrompt } from "../context/groundingPacket";
 import type { TimetableEntry } from "../schedule/logic";
 import { harvestMatterCards } from "./learner";
-import { formatMattersForPrompt, matchMatterCards, mattersConflict, normalizeSpokenNumbers, pickRelevantMattersForPrompt } from "./matcher";
+import { buildMatterTodoTitle, formatMattersForPrompt, matchMatterCards, mattersConflict, normalizeSpokenNumbers, pickRelevantMattersForPrompt } from "./matcher";
 import { _setMattersFileForTest, deleteMatterCard, listMatterCards, upsertUserMatterCard } from "./store";
 import type { MatterCard } from "./types";
 
@@ -225,4 +225,19 @@ test("🧭 GroundingPrompt 注入竞品事项档案对照 + 存储持久化 CRUD
     _setMattersFileForTest(null);
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("✂️ buildMatterTodoTitle：去除重复 ISO 日期前缀并按子句整洁截断，绝不把括号档案标签截成半截", () => {
+  const card = TWO_DUTY_CARDS[0];
+  const raw = "2027-01-04 1 月 4 日参加期末周助理巡考（26 级组）：考前 30 分钟到组团宿管处等候，开考 15 分钟后前往考场巡考";
+  const built = buildMatterTodoTitle(raw, card);
+  assert.ok(built.length <= 60, `长度不得超过60: ${built.length}`);
+  assert.ok(!built.startsWith("2027-01-04"), "不得保留与中文日期重复的 ISO 前缀");
+  assert.ok(built.endsWith("）"), `末尾括号必须完整闭合: ${built}`);
+  assert.equal(
+    (built.match(/（/g) ?? []).length,
+    (built.match(/）/g) ?? []).length,
+    `中文括号必须成对闭合: ${built}`,
+  );
+  assert.ok(built.includes("辅导员学生助理"), "应完整保留事项档案名称而不是截成半截");
 });

@@ -1,5 +1,9 @@
 import type { JudgeChat } from "./judge/JudgeChat";
 import { appDayKey, appMd, appMdHm } from "./timezone";
+import { courseNamesOf, coursesConflict } from "./observed/materials";
+import type { TimetableEntry } from "./schedule/logic";
+import { timetable } from "./schedule/store";
+import { extractPrimaryDivisionSlots } from "./goals/taskDivision";
 
 export interface TodoForSame {
   what: string;
@@ -50,7 +54,7 @@ export const SAME_TODO_SYSTEM = `你在帮一个人整理待办：判断【新�
 课堂/群聊里先记下的某门课作业或项目，后来教务/学习平台（如学习通/雨课堂等）又发了同一门课的作业通知 → 是同一件事。
 群聊里先记下的「查看/打开/填写某群里的小程序/文档/问卷」占位待办，后来通过截图或看屏读出该小程序里的具体任务与截止时间 → 是同一件事（合并升级，不要另建一条）。
 同一会话短时间内（几分钟到半小时内）先泛说一件事、紧接着把同一件事具体细化到地点或具体分工（如先说「一起打扫卫生」，紧接着说「去某处擦剩下的玻璃」；先说「聊聊方案」，接着说「看第二页预算」）→ 是同一件事。
-两个人各托他办一件同类的事（哪怕都是同一天办同类物件，如甲托办甲的报销单/快递/签字，乙另托送乙桌上的报销单/快递/签字，只要托办人或物件来源不同就得办两份）、同一个人交代的两件不同的事、同一门课的不同场次或不同性质活动（如签到/考勤/点名/投票/抢答 vs 作业/项目/汇报/考试，或平时作业 vs 考试）、排班表/巡考表/考试安排里不同日期或不同场次的班次（如 1月4日 14:00 场次 vs 1月6日 9:00 场次）、去同一个地方办不同的事、同一个活动里要另外做的准备（带东西、交材料、填表、交钱）跟到场本身 → 不是。拿不准就答 0。只输出 JSON：{"same": 编号}，没有同一件事就是 {"same": 0}。`;
+两个人各托他办一件同类的事（哪怕都是同一天办同类物件，如甲托办甲的报销单/快递/签字，乙另托送乙桌上的报销单/快递/签字，只要托办人或物件来源不同就得办两份）、同一个人交代的两件不同的事、不同课程的作业/汇报/PPT（如「公共政策实务」vs「技术评估方法」、「行业法规实务」vs「技术评估方法」）、同一门课的不同交付/里程碑（如课堂现场汇报/上台 vs 另一截止日的文字版报告/小论文提交；或同课不同分工部分如第1-3部分 vs 第7-9部分）、同一门课的不同场次或不同性质活动（如签到/考勤/点名/投票/抢答 vs 作业/项目/汇报/考试，或平时作业 vs 考试）、排班表/巡考表/考试安排里不同日期或不同场次的班次（如 1月4日 14:00 场次 vs 1月6日 9:00 场次）、去同一个地方办不同的事、同一个活动里要另外做的准备（带东西、交材料、填表、交钱）跟到场本身 → 不是。拿不准就答 0。只输出 JSON：{"same": 编号}，没有同一件事就是 {"same": 0}。`;
 
 export const SAME_CHAT_SYSTEM = `同一段微信聊天被读了两遍（一遍是手机截图，一遍是聊天记录本身），各抽出了一条待办。判断这两条是不是在说【同一项事情】（同一个申请 / 同一份材料 / 同一个活动 / 同一件差事）。
 一条写「去问谁」「先准备什么」、一条写「几号前办完」，只要是同一项事情 → 是。说的是两项不同的事情（一个报名、一个交作业）→ 不是。
@@ -60,10 +64,11 @@ export function sameChatUser(a: TodoForSame, b: TodoForSame): string {
   return `一条：${line(a)}\n另一条：${line(b)}`;
 }
 
-async function sameChatHit(fresh: TodoForSame, pool: readonly TodoForSame[], judge: JudgeChat): Promise<number | null> {
+async function sameChatHit(fresh: TodoForSame, pool: readonly TodoForSame[], judge: JudgeChat, entries?: readonly TimetableEntry[]): Promise<number | null> {
   let failed = false;
   for (let i = 0; i < pool.length; i++) {
     if (!pool[i].sameChat) continue;
+    if (hardMergeConflict(fresh, pool[i], entries)) continue;
     try {
       const raw = await judge({ system: SAME_CHAT_SYSTEM, user: sameChatUser(pool[i], fresh), maxTokens: 20 });
       if (/"same"\s*:\s*true/.test(raw)) return i;
@@ -109,26 +114,25 @@ export function topSimilar(fresh: TodoForSame, pool: readonly TodoForSame[], k =
 }
 
 export const LIST_MAX = 30;
-export async function listSame(fresh: TodoForSame, pool: readonly TodoForSame[], judge: JudgeChat): Promise<number | null> {
-  const hit = await sameChatHit(fresh, pool, judge);
+export async function listSame(fresh: TodoForSame, pool: readonly TodoForSame[], judge: JudgeChat, entries?: readonly TimetableEntry[]): Promise<number | null> {
+  const hit = await sameChatHit(fresh, pool, judge, entries);
   if (hit !== -1) return hit;
   const enriched = pool.map((p) => (p.sameThread || !isSameContinuousThread(fresh, p) ? p : { ...p, sameThread: true }));
   const idx = topSimilar(fresh, enriched, LIST_MAX).filter(
-    (i) => !distinctDmRequesterConflict(fresh, enriched[i]) && !distinctCourseActivityConflict(fresh, enriched[i]),
+    (i) => !hardMergeConflict(fresh, enriched[i], entries),
   );
   if (!idx.length) return -1;
   const r = await sameOrError(fresh, idx.map((i) => enriched[i]), judge);
   return r === null || r < 0 ? r : idx[r];
 }
 
-export async function pickSame(fresh: TodoForSame, pool: readonly TodoForSame[], judge: JudgeChat): Promise<number | null> {
-  const hit = await sameChatHit(fresh, pool, judge);
+export async function pickSame(fresh: TodoForSame, pool: readonly TodoForSame[], judge: JudgeChat, entries?: readonly TimetableEntry[]): Promise<number | null> {
+  const hit = await sameChatHit(fresh, pool, judge, entries);
   if (hit !== -1) return hit;
   const enriched = pool.map((p) => (p.sameThread || !isSameContinuousThread(fresh, p) ? p : { ...p, sameThread: true }));
   let failed = false;
   for (const i of topSimilar(fresh, enriched)) {
-    if (distinctDmRequesterConflict(fresh, enriched[i])) continue;
-    if (distinctCourseActivityConflict(fresh, enriched[i])) continue;
+    if (hardMergeConflict(fresh, enriched[i], entries)) continue;
     const r = await sameOrError(fresh, [enriched[i]], judge);
     if (r === null) { failed = true; continue; }
     if (r === 0) return i;
@@ -305,6 +309,106 @@ export function distinctCourseActivityConflict(fresh: TodoForSame, cand: TodoFor
 }
 
 const RESCHEDULE_PHRASE_RE = /(?:改到|改成|改在|改为|改期|推迟|顺延|延后|延到|挪到|换到|调到|调整到|提前到)/;
+const LOTTERY_OR_REASSIGN_RE = /(?:抽签|中签|改由|改为负责|覆盖|换成|改做)/;
+const LIVE_PRESENTATION_OR_EXAM_RE = /(?:上台|汇报|答辩|演讲|宣讲|路演|试讲|到场.{0,6}(?:手签|签到)|现场汇报|期末考|期中测验|考试|监考|巡考)/;
+const WRITTEN_PAPER_REPORT_RE = /(?:文字版报告|书面报告|研究报告|课程论文|小论文|实验报告|综述|结课论文|期末论文|纸质版报告)/;
+const SEPARATE_DELIVERABLE_RE = /(?:报告|论文|作业|提交|发到.{0,12}@|邮箱)/;
+
+const EXPLICIT_COURSE_STEM_RE = /([\u4e00-\u9fff]{2,8}(?:体制与政策|体制和政策|技术评估|法规实务|法规|政策|评估|实务|英语|数学|统计|化学|药学|管理|原理|概论|导论|经济学|伦理学|心理学|法学))/g;
+
+function fallbackCourseStems(text: string): string[] {
+  const out = new Set<string>();
+  const s = String(text || "").replace(/[0-9a-zA-Z]+/g, " ");
+  for (const m of s.matchAll(EXPLICIT_COURSE_STEM_RE)) {
+    const clean = m[1]
+      .replace(/^(?:完成|提交|准备|参加|进行|关于|结合|配合|复习|整理|制作|负责|督促|帮|给|去|上|的|和|与|把)/, "")
+      .trim();
+    if (clean.length >= 4 && !/^(?:小组作业|文字版报告|纸质版报告|课程作业|期末汇报|汇报材料)$/.test(clean)) {
+      out.add(clean);
+    }
+  }
+  return [...out];
+}
+
+function shareStrongCourseStem(a: string, b: string): boolean {
+  if (a.includes(b) || b.includes(a)) return true;
+  let sharedBigrams = 0;
+  for (let i = 0; i + 2 <= a.length; i++) {
+    if (b.includes(a.slice(i, i + 2))) sharedBigrams++;
+  }
+  return sharedBigrams >= 2;
+}
+
+export function distinctCourseNameConflict(
+  fresh: TodoForSame,
+  cand: TodoForSame,
+  entries?: readonly TimetableEntry[],
+): boolean {
+  const tt = entries ?? (() => { try { return timetable(); } catch { return []; } })();
+  const textA = `${fresh.what ?? ""} ${fresh.from ?? ""}`;
+  const textB = `${cand.what ?? ""} ${cand.from ?? ""}`;
+  if (tt.length) {
+    const ca = courseNamesOf(textA, tt);
+    const cb = courseNamesOf(textB, tt);
+    if (coursesConflict(ca, cb)) return true;
+  }
+  const sa = fallbackCourseStems(textA);
+  const sb = fallbackCourseStems(textB);
+  if (sa.length > 0 && sb.length > 0 && !sa.some((x) => sb.some((y) => shareStrongCourseStem(x, y)))) {
+    return true;
+  }
+  return false;
+}
+
+export function distinctDivisionSlotConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
+  const sa = extractPrimaryDivisionSlots(fresh.what ?? "");
+  const sb = extractPrimaryDivisionSlots(cand.what ?? "");
+  if (!sa.size || !sb.size) return false;
+  if ([...sa].some((x) => sb.has(x))) return false;
+  if (LOTTERY_OR_REASSIGN_RE.test(`${fresh.what ?? ""} ${fresh.quote ?? ""}`)) return false;
+  return true;
+}
+
+export function distinctMilestoneObligationConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
+  const wa = String(fresh.what ?? "");
+  const wb = String(cand.what ?? "");
+  const aLive = LIVE_PRESENTATION_OR_EXAM_RE.test(wa) && !WRITTEN_PAPER_REPORT_RE.test(wa);
+  const bLive = LIVE_PRESENTATION_OR_EXAM_RE.test(wb) && !WRITTEN_PAPER_REPORT_RE.test(wb);
+  const aPaper = WRITTEN_PAPER_REPORT_RE.test(wa) && !LIVE_PRESENTATION_OR_EXAM_RE.test(wa);
+  const bPaper = WRITTEN_PAPER_REPORT_RE.test(wb) && !LIVE_PRESENTATION_OR_EXAM_RE.test(wb);
+  if ((aLive && bPaper) || (bLive && aPaper)) return true;
+
+  if (fresh.dueAt && cand.dueAt) {
+    const ta = Date.parse(fresh.dueAt);
+    const tb = Date.parse(cand.dueAt);
+    if (
+      Number.isFinite(ta)
+      && Number.isFinite(tb)
+      && Math.abs(ta - tb) >= 3 * 86_400_000
+      && !RESCHEDULE_PHRASE_RE.test(`${fresh.what ?? ""} ${fresh.quote ?? ""}`)
+      && !RESCHEDULE_PHRASE_RE.test(`${cand.what ?? ""} ${cand.quote ?? ""}`)
+    ) {
+      const aDeliv = SEPARATE_DELIVERABLE_RE.test(wa) && !LIVE_PRESENTATION_OR_EXAM_RE.test(wa);
+      const bDeliv = SEPARATE_DELIVERABLE_RE.test(wb) && !LIVE_PRESENTATION_OR_EXAM_RE.test(wb);
+      if ((aLive && bDeliv) || (bLive && aDeliv)) return true;
+    }
+  }
+  return false;
+}
+
+export function hardMergeConflict(
+  fresh: TodoForSame,
+  cand: TodoForSame,
+  entries?: readonly TimetableEntry[],
+): boolean {
+  return (
+    distinctDmRequesterConflict(fresh, cand)
+    || distinctCourseActivityConflict(fresh, cand)
+    || distinctCourseNameConflict(fresh, cand, entries)
+    || distinctDivisionSlotConflict(fresh, cand)
+    || distinctMilestoneObligationConflict(fresh, cand)
+  );
+}
 
 export function distinctScheduledSessionConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
   if (!fresh.dueAt || !cand.dueAt) return false;

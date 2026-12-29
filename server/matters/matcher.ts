@@ -146,19 +146,53 @@ function hasDirectExternalPlaceConflict(utterance: string, card: MatterCard): bo
   return false;
 }
 
+function trimTitleCleanly(text: string, maxLen: number): string {
+  const s = text.trim();
+  if (s.length <= maxLen) return s;
+  const cut = s.slice(0, maxLen);
+  const lastBreak = Math.max(
+    cut.lastIndexOf("，"),
+    cut.lastIndexOf(","),
+    cut.lastIndexOf("；"),
+    cut.lastIndexOf(";"),
+    cut.lastIndexOf("。"),
+    cut.lastIndexOf("："),
+    cut.lastIndexOf(":"),
+    cut.lastIndexOf("、"),
+    cut.lastIndexOf(" "),
+  );
+  let base = (lastBreak >= Math.floor(maxLen * 0.55) ? cut.slice(0, lastBreak) : cut).trim();
+  // Never leave an unclosed opening parenthesis or trailing punctuation
+  const lastOpen = Math.max(base.lastIndexOf("（"), base.lastIndexOf("("));
+  const lastClose = Math.max(base.lastIndexOf("）"), base.lastIndexOf(")"));
+  if (lastOpen > lastClose) base = base.slice(0, lastOpen).trim();
+  return base.replace(/[，,；;：:。、\s]+$/, "").trim() || cut;
+}
+
 export function buildMatterTodoTitle(rawWhat: string, card: MatterCard): string {
-  const clean = rawWhat.trim();
+  // Collapse redundant leading ISO date when immediately followed by an explicit Chinese date ("2027-01-04 1 月 4 日" -> "1月4日")
+  const clean = rawWhat
+    .trim()
+    .replace(/^20\d{2}-\d{1,2}-\d{1,2}\s+(?=\d{1,2}\s*[月.]\s*\d{1,2}\s*[日号]?)/, "")
+    .replace(/(\d{1,2})\s+月\s+(\d{1,2})\s+日/g, "$1月$2日");
   const cardName = card.name.trim();
   const primaryPlace = card.places[0]?.trim() ?? "";
-  if (!clean) return primaryPlace ? `${cardName}（${primaryPlace}）`.slice(0, 60) : cardName.slice(0, 60);
+  const appendSuffix = (base: string, meta: string): string => {
+    const suffix = meta ? `（${meta}）` : "";
+    if (!suffix) return trimTitleCleanly(base, 60);
+    if (base.length + suffix.length <= 60) return `${base}${suffix}`;
+    const maxBase = Math.max(12, 60 - suffix.length);
+    return `${trimTitleCleanly(base, maxBase)}${suffix}`;
+  };
+  if (!clean) return appendSuffix(cardName, primaryPlace && !cardName.includes(primaryPlace) ? primaryPlace : "");
   if (clean.includes(cardName)) {
     if (primaryPlace && !clean.includes(primaryPlace) && !clean.includes(buildingCore(primaryPlace))) {
-      return `${clean}（${primaryPlace}）`.slice(0, 60);
+      return appendSuffix(clean, primaryPlace);
     }
-    return clean.slice(0, 60);
+    return trimTitleCleanly(clean, 60);
   }
   const meta = [cardName, primaryPlace && !cardName.includes(primaryPlace) ? primaryPlace : ""].filter(Boolean).join(" · ");
-  return `${clean}（${meta}）`.slice(0, 60);
+  return appendSuffix(clean, meta);
 }
 
 export function matchMatterCards(
