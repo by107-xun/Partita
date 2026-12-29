@@ -1547,7 +1547,7 @@ export async function considerHelpFrom(
         const resolvedDue = dueFromQuote(p.when || spanInQuote || when, msgAt, now);
         const vagueClock = !resolvedDue || !(hasClockTime?.(`${what} ${p.quote} ${p.when ?? ""}`) ?? false);
         if (vagueClock && resolveSchedAnchor && (schedTimetable.length || schedCalendar.length)) {
-          const anchored = resolveSchedAnchor(what, p.quote, msgAt, { timetable: schedTimetable, calendar: schedCalendar }, now, { source: seg.from });
+          const anchored = resolveSchedAnchor(what, p.quote, msgAt, { timetable: schedTimetable, calendar: schedCalendar }, now, { source: seg.from, contextTexts: seg.points.slice(0, 6) });
           if (anchored) {
             const finalWhat = anchored.enrichedWhat || what;
             console.log(`[待办·微信里的] 「${what.slice(0, 24)}」按日程锚点落定时间 → ${anchored.reason}`);
@@ -1596,7 +1596,7 @@ export async function considerHelpFrom(
               return { keep: [], doubt: picks };
             })
           : await splitByWorth(cloudJudge, picks.filter(p => !p.attendance), seg.from, chatLines, {
-            groupContext: describeGroupMembershipContext(seg.from, schedTimetable),
+            groupContext: describeGroupMembershipContext(seg.from, schedTimetable, seg.points),
             onReference: (item) => {
               droppedRef.push(item);
               recordBorderlineTodoCandidate({

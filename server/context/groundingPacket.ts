@@ -2,7 +2,7 @@ import { readUnifiedContext } from "./contextHub";
 import { privateChatPartner } from "../goals/crossChatContext";
 import { chatLabelOf } from "../goals/ownDone";
 import { sharesConcreteTopic } from "../goals/chatFollowup";
-import { describeGroupMembershipContext, findMatchingTimetableCourse } from "../goals/collectiveRelevance";
+import { describeGroupMembershipContext, findMatchingTimetableCourse, findTimetableCourseInLines } from "../goals/collectiveRelevance";
 import { entityGraphReady, findEntitiesInText, queryRelatedCurrentEdges } from "../memory/entityGraph";
 import { chatEvidence, listObserved, observedReady, partnerSharedGroupEvidence } from "../observed/store";
 import { calendarEntries, type CalendarEntry } from "../phone/calendarAgenda";
@@ -737,7 +737,13 @@ export function buildGroundingPacket(input: {
     } catch {  }
   }
 
-  const groupMembershipHint = priv ? "" : describeGroupMembershipContext(input.from, tt);
+  const groupMembershipHint = priv
+    ? ""
+    : describeGroupMembershipContext(
+        input.from,
+        tt,
+        input.text ? input.text.split(/\n+/).slice(0, 6) : undefined,
+      );
 
   return {
     at: atMs,
@@ -872,7 +878,7 @@ const NEXT_WEEK_NO_DOW_RE = /(?:下周|下星期|下个?礼拜)(?![一二三四�
 const NEXT_WEEK_EXPLICIT_RE = /(?:下周|下星期|下个?礼拜)(?![一二三四五六日天])/;
 const NEXT_CLASS_ONLY_RE = /下(?:一)?节课|下(?:一)?次课|(?:后面|之后|以后|今后|接下来)的?课(?:程)?/;
 const EXPLICIT_DOW_RE = /(下)?(?:周|星期|礼拜)([一二三四五六日天])/;
-const COURSE_NEXT_CLASS_TASK_RE = /(?:汇报|展示|演示|答辩|演讲|发言|分享|考试|期中|期末|测验|小测|随堂|考核|综述|手写|抽查|检查|交|提交|上交|作业|论文|报告|实验|点名|签到|考勤|按时上课|准时上课|携带|带电脑|带|准备|ppt|材料|讲稿)/i;
+const COURSE_NEXT_CLASS_TASK_RE = /(?:汇报|展示|演示|答辩|演讲|发言|分享|考试|期中|期末|测验|测试|小测|随堂|当堂|结课|考核|综述|手写|抽查|检查|交|提交|上交|作业|论文|报告|实验|点名|签到|考勤|按时上课|准时上课|携带|带电脑|带|准备|ppt|材料|讲稿)/i;
 const BARE_DATE_MD_RE = /(?<!\d)(?:(\d{1,2})\s*[./月-]\s*(\d{1,2})\s*[号日]?)(?!\d)/;
 
 function scheduleCoreName(title: string): string {
@@ -1514,8 +1520,9 @@ export function resolveScheduleAnchorTime(
       }
     }
 
-    if (ttScored.length === 0 && evidence?.source) {
-      const sourceMatched = findMatchingTimetableCourse(evidence.source, schedules.timetable);
+    if (ttScored.length === 0 && (evidence?.source || evidence?.contextTexts?.length)) {
+      const fromSource = evidence?.source ? findMatchingTimetableCourse(evidence.source, schedules.timetable) : null;
+      const sourceMatched = fromSource ?? (evidence?.contextTexts?.length ? findTimetableCourseInLines(evidence.contextTexts, schedules.timetable) : null);
       if (sourceMatched && sourceMatched.start) {
         const srcCore = scheduleCoreName(sourceMatched.course);
         const sameCourseAll = schedules.timetable.filter(
@@ -1527,7 +1534,7 @@ export function resolveScheduleAnchorTime(
           return {
             dueAt: new Date(nextHit.dueMs).toISOString(),
             matchedTitle: nextHit.entry.course,
-            reason: `来源群匹配课表「${nextHit.entry.course}」推算下节课(${appMdHm(nextHit.dueMs)}${nextHit.entry.place ? ` @${nextHit.entry.place}` : ""})`,
+            reason: `${fromSource ? "来源群" : "截图标题"}匹配课表「${nextHit.entry.course}」推算下节课(${appMdHm(nextHit.dueMs)}${nextHit.entry.place ? ` @${nextHit.entry.place}` : ""})`,
             ...(enriched !== what.trim() ? { enrichedWhat: enriched } : {}),
           };
         }

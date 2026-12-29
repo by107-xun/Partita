@@ -4,10 +4,12 @@ import {
   classifyGroupTier,
   describeGroupMembershipContext,
   findMatchingTimetableCourse,
+  findTimetableCourseInLines,
   isLowValueCollectiveNoise,
   isMandatoryCollectiveAction,
   matchesCourseName,
 } from "./collectiveRelevance";
+import { resolveScheduleAnchorTime } from "../context/groundingPacket";
 import { meetsQuietBar } from "./chatHabit";
 import type { TimetableEntry } from "../schedule/logic";
 
@@ -31,6 +33,17 @@ const SAMPLE_COURSES: TimetableEntry[] = [
     end: "15:10",
     place: "教学楼E楼E103",
     teacher: "吴老师",
+    source: "截图",
+    createdAt: 1,
+  },
+  {
+    id: "3-13:30-定量分析方法1班",
+    course: "定量分析方法1班",
+    weekday: 3,
+    start: "13:30",
+    end: "15:10",
+    place: "教学楼D楼D101",
+    teacher: "林老师",
     source: "截图",
     createdAt: 1,
   },
@@ -114,4 +127,52 @@ test("📣 @所有人/@全体成员 二维相关度：课程/工作硬准备放�
     isLowValueCollectiveNoise("QQ群「南区物管站-松苑1群」", "@全体成员 明天14:00-17:00全楼停水检修，请大家提前储水"),
     "",
   );
+});
+
+test("📣 当堂测试/结课考核与手机截图群标题：识别课表课程并自动锚定下周上课时间", () => {
+  const courseNames = SAMPLE_COURSES.map((e) => e.course);
+
+  assert.equal(
+    isMandatoryCollectiveAction(
+      "下周请大家带电脑来上课哈，咱们以当堂测试的形式结课 @所有人",
+      "微信群「定量分析方法(81)」",
+      courseNames,
+    ),
+    true,
+  );
+  assert.equal(
+    isMandatoryCollectiveAction(
+      "下周咱们以当堂测试的形式结课 @所有人",
+      "微信群「定量分析方法(81)」",
+      courseNames,
+    ),
+    true,
+  );
+
+  const shotLines = [
+    "定量分析方法(81)",
+    "15:04 同学甲：老师您好，请问我们的考试安排出来了么？",
+    "15:29 林老师：下周请大家带电脑来上课哈，咱们以当堂测试的形式结课 @所有人",
+  ];
+  assert.equal(findTimetableCourseInLines(shotLines, SAMPLE_COURSES)?.course, "定量分析方法1班");
+
+  const shotDesc = describeGroupMembershipContext("手机截图", SAMPLE_COURSES, shotLines);
+  assert.match(shotDesc, /定量分析方法1班/);
+  assert.match(shotDesc, /每周三 13:30-15:10/);
+  assert.match(shotDesc, /直接适用主人/);
+
+  // 2026-12-23 15:31 +08:00（周三下课后）收到手机截图，应按截图顶栏群名自动锚定到 2026-12-30 13:30 +08:00
+  const atMs = Date.parse("2026-12-23T07:31:00.000Z");
+  const anchored = resolveScheduleAnchorTime(
+    "带电脑上课当堂测试结课",
+    "下周请大家带电脑来上课哈，咱们以当堂测试的形式结课 @所有人",
+    atMs,
+    { timetable: SAMPLE_COURSES, calendar: [] },
+    atMs,
+    { source: "手机截图", contextTexts: shotLines },
+  );
+  assert.ok(anchored, "手机截图里的下周当堂测试应按顶部群名匹配课表");
+  assert.equal(anchored.matchedTitle, "定量分析方法1班");
+  assert.equal(anchored.dueAt, "2026-12-30T05:30:00.000Z");
+  assert.match(anchored.enrichedWhat ?? "", /定量分析方法1班/);
 });

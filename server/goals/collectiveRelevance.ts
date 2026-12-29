@@ -23,9 +23,9 @@ export const ORG_WORK_CLASS_GROUP_RE =
 export const COLLECTIVE_ADDRESS_RE =
   /@(?:所有人|全体成员|全体|all\b)|\[有全体消息\]|各位(?:同学|同事|老师|伙伴|成员|组员)|全体(?:同学|成员|人员|师生|研[一二三]|博士)|全班|全员|请大家|麻烦大家|大家(?:记得|务必|均|都需|都要|必须|统一|按时|准时|请|携带|带好|带齐|发到|发在|发群|提交|上交|领取|填写|核对|注意)|同学们/i;
 
-/** 明确的课前/会前/工作全员硬行动（携带物品、随堂作业/考核、提交、到场、分工、调课、报备等） */
+/** 明确的课前/会前/工作全员硬行动（携带物品、随堂/当堂作业或测试、结课考核、提交、到场、分工、调课、报备等） */
 export const MANDATORY_COLLECTIVE_ACTION_RE =
-  /(?:携带(?:电脑|笔记本|证件|校园卡|身份证|准考证|纸质|材料|实验服|文具)|(?:请|记得|务必|均|都|统一|自带|自备).{0,8}(?:带|携带)(?:好|齐)?(?:电脑|笔记本|证件|校园卡|身份证|准考证|纸质|材料|实验服|计算器|文具|笔|本子)|随堂(?:作业|测|测试|考核|考)|课程考核|综述撰写|手写作业|按时上课|准时上课|按时到场|准时到场|按时参加|准时参加|按时出席|准时出席|调课|补课|换教室|改到.{0,8}教室|领取(?:一下)?分工|抽签分组|分组名单|提交(?:作业|报告|材料|论文|表格|PPT)|上交|交作业|交一下|发到?群里?|发在群里?|群里发|填写|填表|核对(?:一下)?(?:信息|名单|学号|成绩)|汇总|上报|签到|打卡|点名|考勤|放假通知|离校|返校|报备|购票|买票|开会|组会|例会|答辩|汇报|小测|测验|期中|期末|考试|笔试|机试)/i;
+  /(?:携带(?:电脑|笔记本|证件|校园卡|身份证|准考证|纸质|材料|实验服|文具)|(?:请|记得|务必|均|都|统一|自带|自备).{0,8}(?:带|携带)(?:好|齐)?(?:电脑|笔记本|证件|校园卡|身份证|准考证|纸质|材料|实验服|计算器|文具|笔|本子)|(?:随堂|当堂)(?:作业|测|测试|测验|考核|考)|结课(?:考|考试|测试|测验|考核|答辩|汇报)|课程考核|综述撰写|手写作业|按时上课|准时上课|按时到场|准时到场|按时参加|准时参加|按时出席|准时出席|调课|补课|换教室|改到.{0,8}教室|领取(?:一下)?分工|抽签分组|分组名单|提交(?:作业|报告|材料|论文|表格|PPT)|上交|交作业|交一下|发到?群里?|发在群里?|群里发|填写|填表|核对(?:一下)?(?:信息|名单|学号|成绩)|汇总|上报|签到|打卡|点名|考勤|放假通知|离校|返校|报备|购票|买票|开会|组会|例会|答辩|汇报|小测|测验|期中|期末|考试|笔试|机试)/i;
 
 /** 广告/求关注/抢票/福利抽奖/二手交易 */
 const COLLECTIVE_PROMO_AD_RE =
@@ -44,7 +44,7 @@ const CASUAL_GAME_OR_BANTER_PING_RE =
   /(?:打不打(?:内战|排位|匹配|自定义|瓦|游戏)|开不开黑|来不来(?:一把|五排|内战)|(?:你们|大家)快骂[他她它]|我家猫|笑死|哈哈+|整活|吃瓜|水群)/;
 
 const HARD_EVENT_OR_DELIVERABLE_ANCHOR_RE =
-  /(?:截止|ddl|提交|上交|交作业|随堂|携带|带电脑|填表|报名表|核对|报备|开会|上课|考试|答辩|汇报|签到|点名|体检|停水|停电|断网|检修|缴费|发放到账|领取)/i;
+  /(?:截止|ddl|提交|上交|交作业|随堂|当堂|结课|携带|带电脑|填表|报名表|核对|报备|开会|上课|考试|答辩|汇报|签到|点名|体检|停水|停电|断网|检修|缴费|发放到账|领取)/i;
 
 /** 从「微信群「xxx」」「QQ群「xxx」」或纯群名提取干净群名 */
 export function extractGroupLabel(from: string): string {
@@ -110,6 +110,32 @@ export function findMatchingTimetableCourse(
     }
   }
   return best?.entry ?? null;
+}
+
+/**
+ * 从手机截图/转发文本的顶部标题行（如「页面标题：某课程(81)」「某课程(81)」「某课程1班」）中识别所属在修课程。
+ * 仅检查前 5 条非空短标题行，排除带说话人冒号的正文消息，避免闲聊误挂。
+ */
+export function findTimetableCourseInLines(
+  lines: readonly string[],
+  entries: readonly TimetableEntry[],
+): TimetableEntry | null {
+  if (!lines.length || !entries.length) return null;
+  let checked = 0;
+  for (const rawLine of lines) {
+    const line = String(rawLine || "").trim();
+    if (!line) continue;
+    checked++;
+    if (checked > 5) break;
+    const nav = /^页面标题[：:]\s*(.+)$/.exec(line);
+    const candidate = (nav ? nav[1] : line).trim();
+    if (!candidate || candidate.length > 32) continue;
+    const isGroupHeader = /[（(]\d{2,4}[）)]$/.test(candidate);
+    if (!nav && !isGroupHeader && /[：:。！？!?，,]/.test(candidate)) continue;
+    const hit = findMatchingTimetableCourse(candidate, entries);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 export function classifyGroupTier(
@@ -205,9 +231,15 @@ export function isMandatoryCollectiveAction(
 export function describeGroupMembershipContext(
   from: string,
   timetableEntries: readonly TimetableEntry[] = [],
+  sampleLines?: readonly string[],
 ): string {
-  if (!from || !isGroupChatSource(from)) return "";
-  const matched = findMatchingTimetableCourse(from, timetableEntries);
+  if (!from) return "";
+  const isGroup = isGroupChatSource(from);
+  const isPhoneShot = !isGroup && /手机(?:截图|相册分享|拍的照片)/.test(from);
+  if (!isGroup && !isPhoneShot) return "";
+  const matched = isGroup
+    ? findMatchingTimetableCourse(from, timetableEntries)
+    : (sampleLines?.length ? findTimetableCourseInLines(sampleLines, timetableEntries) : null);
   if (matched) {
     const dow = ["日", "一", "二", "三", "四", "五", "六"][matched.weekday % 7] ?? "";
     const span = matched.start && matched.end ? `${matched.start}-${matched.end}` : matched.start || "";
@@ -216,8 +248,10 @@ export function describeGroupMembershipContext(
       matched.place ? `@${matched.place}` : "",
       matched.teacher ? `任课${matched.teacher}` : "",
     ].filter(Boolean).join("，");
-    return `该群对应主人课表中的在修课程「${matched.course}」${meta ? `（${meta}）` : ""}；群内对所有人/各位同学发布的课程考核、随堂作业、携带物品（如带电脑/材料）与上课要求均直接适用主人`;
+    const subject = isGroup ? "该群" : "该截图内容";
+    return `${subject}对应主人课表中的在修课程「${matched.course}」${meta ? `（${meta}）` : ""}；群内对所有人/各位同学发布的课程考核、随堂/当堂测试、结课安排、携带物品（如带电脑/材料）与上课要求均直接适用主人`;
   }
+  if (!isGroup) return "";
   const tier = classifyGroupTier(from, timetableEntries.map((e) => e.course));
   if (tier === "community_promo_hobby") {
     return "该群属于兴趣/粉丝/二手/推广/物业类大群；群内 @全体成员 的广告、求关注、抢票、祝福、玩梗或日常卫生常识，除非主人明确回复参与，否则不算主人待办";
