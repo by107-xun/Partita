@@ -138,7 +138,9 @@ export function todoTaskInput(t: TodoLike, agentName: string, now: number, extra
 const PURE_SEND_EXISTING_TODO = /(?:转发给|转发到|转给|拍照.{0,4}(?:发|给|分享|传)|把.*?(?:上次|之前|那份|这份|原件|已有).*?(?:发|传|交)|把[^，,；]{1,24}(?:汇报|报告|课件|老师|同学|原件|已有)[^，,；]{0,12}(?:分享|传)给)/;
 const SPECULATIVE_QUOTE_TODO = /^(?:应该是|好像|可能是|大概是|不知道|问一下|确认一下是不是)/;
 export const NON_DELEGABLE_TODO_RE = /(?:值班|监考|参加.{0,6}(?:考试|笔试|仪式|典礼|班会|活动)|(?:期中|期末|英语|专业课|四六级|雅思|托福|结课)?考试|当堂测试|随堂测验|笔试|体检|核酸|打疫苗|买票|订票|抢票|车票|机票|火车票|高铁票|放假通知|充电器|充电线|拿(?:一下|个|取)?(?:快递|包裹|餐|饭|东西)|取快递|寄快递|寄件|搬东西|打扫|清扫|聚餐|约饭|吃(?:饭|火锅|烧烤)|喝奶茶|打球|爬山|看电影|ktv|唱k|排练|开黑|五排|签到|打卡|点名|选课|缴费|领(?:打分表|纸质|物资|装备)|听.{0,6}(?:汇报|答辩|讲座|报告)|观看|看比赛)/i;
+const COORD_REMIND_ONLY_RE = /(?:督促|提醒|通知|催(?:一下|促)?|转告|告知|招呼|叮嘱|叫|喊|联系).{0,14}(?:同学|同事|组员|队友|伙伴|大家|群里|到场|早点|准时|按时|提交|参加|开会|汇报|答辩|打卡|签到|填写|核对)|(?:督促|催(?:一下|促)?|提醒|通知)(?:一下)?.{0,10}(?:早点|准时|按时)?(?:到场|出席|到位|集合)/;
 const EXPLICIT_DIGITAL_CREATE_RE = /(?:起草|撰写|准备|制作|做|写|整理|防\s*AI|文字版|初稿|PPT|讲稿|代码|脚本|数据分析|统计|转写|转成?文字|检索|调研|翻译|润色)/i;
+const EXPLICIT_WRITE_NOTICE_RE = /(?:起草|撰写|制作|做一份|写一份|写个|整理).{0,8}(?:通知|PPT|讲稿|文档|报告|初稿)/i;
 
 const TODO_TRANSCRIBE_RE = /(?:转成?文字|转文字|转写|语音转|录音转|音频转|视频转|提取字幕|整理成?文字稿|出文字稿|转文本)/;
 const TODO_DATA_RE = /(?:数据分析|统计分析|亚组|疗效数据|安全性数据|基线数据|个体数据|临床数据|提取数据|整理数据|汇总数据|处理数据|清洗数据|数据汇总|数据整理|数据提取|做.{0,12}(?:数据|统计|图表|表格|分析)|Excel|表格|xlsx|csv|画图|制图|图表|建模|回归分析|显著性|Meta分析|生存分析|KM曲线|森林图)/i;
@@ -146,8 +148,23 @@ const SLIDE_WORDS = /(?:答辩|汇报|述职|演讲|路演|开题|ppt|幻灯片|
 const TODO_RESEARCH_RE = /(?:文献检索|系统检索|文献综述|综述|查文献|找文献|查资料|找资料|收集资料|调研|市场调研|竞品分析|政策梳理|案例对比|对比分析|资料汇总|证据检索)/i;
 const TODO_CODE_RE = /(?:写|编|跑|调试|开发|实现|修改|优化)?(?:代码|脚本|python|sql|r语言|stata|spss|matlab|爬虫|自动化脚本|程序代码)/i;
 const TODO_WRITING_RE = /(?:报告|方案|论文|简历|申请书|大作业|小组作业|课程作业|书面作业|作业|初稿|文稿|文档|提纲|大纲|总结|心得|体会|书评|案例分析|策论|翻译|润色|校对|降重|排版|改写|回复审稿意见|\bWord\b|\bPDF\b)/i;
-const ONLINE_DRILL_ONLY_RE = /(?:刷课|看视频|网课视频|章节测验|在线选择题|背单词|打卡)/;
+const ONLINE_DRILL_ONLY_RE = /(?:刷课|看视频|网课视频|章节测验|在线测验|随堂测验|在线选择题|选择题|判断题|填空题|在线答题|线上答题|综合作业答题|答题|题库|刷题|课后习题|线上作业|背单词|打卡)/;
 const WRITING_STRONG_RE = /(?:报告|论文|分析|PPT|代码|脚本|表格|文档|初稿|Part\s*\d|论述|案例|翻译|综述|方案|提纲)/i;
+
+/** True when a todo is a human-coordination/reminder, offline physical errand, or online quiz drill that should not trigger file-drafting work offers. */
+export function isNonDeliverableWorkTodo(what: string, originNote = ""): boolean {
+  const w = String(what || "").trim();
+  const note = String(originNote || "").trim();
+  if (w.length < 3) return true;
+  if (/^(?:任务补料·|仅本机)/.test(note)) return true;
+  if (isLightweightMiniProgramTodo(w, note)) return true;
+  if (PURE_SEND_EXISTING_TODO.test(w) || SPECULATIVE_QUOTE_TODO.test(w)) return true;
+  if (NON_DELEGABLE_TODO_RE.test(w)) return true;
+  if (COORD_REMIND_ONLY_RE.test(w) && !EXPLICIT_WRITE_NOTICE_RE.test(w)) return true;
+  if (OFFLINE_PHYSICAL.test(w) && !EXPLICIT_DIGITAL_CREATE_RE.test(w)) return true;
+  if (ONLINE_DRILL_ONLY_RE.test(w) && !WRITING_STRONG_RE.test(w)) return true;
+  return false;
+}
 const INTERVIEW_WORD = /面试/;
 
 const HOUR_MS = 3_600_000;
@@ -174,12 +191,7 @@ export type DelegableTodoKind = "transcribe" | "data" | "slide" | "research" | "
 export function classifyDelegableTodo(what: string, originNote = ""): { kind: DelegableTodoKind; files: string } | null {
   const w = String(what || "").trim();
   const note = String(originNote || "").trim();
-  if (w.length < 3) return null;
-  if (/^(?:任务补料·|仅本机)/.test(note)) return null;
-  if (isLightweightMiniProgramTodo(w, note)) return null;
-  if (PURE_SEND_EXISTING_TODO.test(w) || SPECULATIVE_QUOTE_TODO.test(w)) return null;
-  if (NON_DELEGABLE_TODO_RE.test(w)) return null;
-  if (OFFLINE_PHYSICAL.test(w) && !EXPLICIT_DIGITAL_CREATE_RE.test(w)) return null;
+  if (isNonDeliverableWorkTodo(w, note)) return null;
 
   if (TODO_TRANSCRIBE_RE.test(w)) return { kind: "transcribe", files: "文字稿" };
   if (TODO_DATA_RE.test(w)) return { kind: "data", files: "数据与表格" };

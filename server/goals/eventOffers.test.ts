@@ -1015,6 +1015,48 @@ test("🛡 帮办目标按段相关过滤：视频/文件传输助手/无关群�
     filterRelevantGoalsForHelp({ from: "随身麦克风", points: ["老师：下周检查 RAG 问答库的展示"] }, goals),
     ["完成AI课程大作业：爬数据建RAG问答库"],
   );
+  // 泛文件格式词（PPT / docx）与泛词（讲稿 / 汇报）绝不跨课程把无关汇报目标灌进帮办
+  assert.deepEqual(
+    filterRelevantGoalsForHelp(
+      { from: "微信群「法学专题小组」", points: ["我（主人自己） 发来文件：制度专题_19页讲稿.docx", "队友：PPT 和讲稿都齐了"] },
+      [
+        "12.29 公共管理18组汇报：本人负责第二章上台，PPT补组员学号姓名",
+        "1月1日前配合同学完成法学专题 PPT 及讲稿",
+      ],
+    ),
+    ["1月1日前配合同学完成法学专题 PPT 及讲稿"],
+  );
+});
+
+test("🛡 自己刚发进群的成品文件不反问整理；督促/线上答题/打印代交绝不走 deliverOfferFor 起草帮办", async () => {
+  const { checkNeed, deliverOfferFor } = await import("./eventOffers");
+  const sentSeg = {
+    from: "微信群「法学专题小组」",
+    points: ["我（主人自己） 发来文件：制度专题_19页讲稿.docx"],
+  };
+  const selfSentOffer = JSON.stringify({
+    need: "挂着的事要用",
+    goal: 1,
+    use: "用于上台汇报讲解",
+    ask: "要我先帮你把这份19页讲稿整理成逐字稿吗？",
+    task: "读取Word文档整理成逐字稿",
+    quote: "发来文件：制度专题_19页讲稿.docx",
+  });
+  const checked = checkNeed(selfSentOffer, sentSeg, ["1月1日前完成法学专题讲稿"]);
+  assert.ok("blocked" in checked && /刚发出去的成品/.test(checked.blocked), "主人自己发出的成品文件绝不再反问整理");
+
+  assert.equal(
+    deliverOfferFor([{ what: "周三督促汇报同学早点到场", quote: "周三提醒汇报同学早点来", mine: true, file: "PPT 和讲稿" }]),
+    null,
+  );
+  assert.equal(
+    deliverOfferFor([{ what: "完成综合作业答题（截止时间：12月28日20:00）", quote: "综合作业答题", mine: true, file: "文档" }]),
+    null,
+  );
+  assert.equal(
+    deliverOfferFor([{ what: "打印同学的论文并代为提交", quote: "帮我打印一下论文交上去", mine: true, file: "报告" }]),
+    null,
+  );
 });
 
 test("🔁 无损跨天前文（recentChatContext）+ 重启中断在途 WAL 自动续抽", async () => {

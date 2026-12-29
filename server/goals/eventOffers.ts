@@ -19,7 +19,7 @@ import { type OwnerDecision, readDecisions } from "../ownerDecisions";
 import { privacyOn } from "../privacy";
 import { clockAnswer, isSchedulingAnchor, needsExtendedThreadContext, threadBefore, threadBeforeWithTimes, timeThread } from "./threadContext";
 import { type WorkOffer, QUICK_MARK, isDraftTask, offerSafeReason, parseOffer, quickTask, reachOrDraft, workOfferOn } from "./workOffer";
-import { classifyDelegableTodo, NON_DELEGABLE_TODO_RE } from "../appTasks/todoTasks";
+import { classifyDelegableTodo, isNonDeliverableWorkTodo, NON_DELEGABLE_TODO_RE } from "../appTasks/todoTasks";
 import {
   collectActiveCrossChatTasks,
   type CrossChatTask,
@@ -136,7 +136,7 @@ export function deliverOfferFor(
       deliver: { files: "文字稿", todo: tr.what },
     };
   }
-  const p = picks.find((x) => x.mine && x.file && canProduceFile(x.file) && !isLightweightMiniProgramTodo(x.what, x.quote) && !isUnclaimedDivisionPlaceholderTodo(x.what));
+  const p = picks.find((x) => x.mine && x.file && canProduceFile(x.file) && !isLightweightMiniProgramTodo(x.what, x.quote) && !isUnclaimedDivisionPlaceholderTodo(x.what) && !isNonDeliverableWorkTodo(x.what, x.quote));
   if (p?.file) {
     if (PURE_SEND_EXISTING.test(p.what)) return null;
     const { text: what, wrapped } = unwrapSendDeliver(p.what);
@@ -179,7 +179,7 @@ export function deliverOfferFor(
     }
     return { ask: `要我先帮你起草「${what}」吗？`, task: `起草「${p.what}」，要交的是${p.file}`, deliver: { files: p.file, todo: p.what } };
   }
-  const hw = picks.find((x) => x.mine && !PURE_SEND_EXISTING.test(x.what) && WRITTEN_ASSIGNMENT_TODO.test(x.what) && !NON_WRITING_TASK.test(x.what));
+  const hw = picks.find((x) => x.mine && !PURE_SEND_EXISTING.test(x.what) && WRITTEN_ASSIGNMENT_TODO.test(x.what) && !NON_WRITING_TASK.test(x.what) && !isNonDeliverableWorkTodo(x.what, x.quote));
   if (hw) {
     const contextBlob = [hw.what, hw.quote, ...chatLines.slice(-12)].join("\n");
     if (WRITTEN_PROMPT_EVIDENCE.test(contextBlob)) {
@@ -359,10 +359,13 @@ export function checkNeed(
   if (need === "挂着的事要用") {
     const n = Math.round(Number(j.goal));
     const goal = n >= 1 && n <= goals.length ? goals[n - 1] : "";
-    const invitation = searchPool.find(p => quote && flat(p).includes(quote) && unclaimedInvitation(p));
-    if (invitation && (!goal || !sharesWords(goal, invitation))) return { blocked: "招募与当前目标缺少具体关联" };
+    const matchedLine = quote.length >= 2 ? searchPool.find((p) => flat(p).includes(quote)) : undefined;
     if (!goal) return { blocked: "说是挂着的事要用，可编号对不上" };
-    if (quote.length < 2 || !searchPool.some((p) => flat(p).includes(quote))) return { blocked: "说不出是这段里哪句碰到了那件事" };
+    if (!matchedLine) return { blocked: "说不出是这段里哪句碰到了那件事" };
+    if (SELF_LINE.test(matchedLine.trim()) && ANY_SENT_FILE.test(matchedLine)) {
+      return { blocked: "那份文件是他自己刚发出去的成品，无需再替他整理" };
+    }
+    if (unclaimedInvitation(matchedLine) && !sharesWords(goal, matchedLine)) return { blocked: "招募与当前目标缺少具体关联" };
     return { need, weight: 1, use, goal };
   }
   return { blocked: "说不出谁需要" };
@@ -1142,7 +1145,10 @@ export function filterAmbientPetDialogueEchoes(
 }
 
 const HELP_GOAL_STOP = new Set([
-  "今天", "明天", "昨天", "现在", "刚才", "以后", "最近", "这个", "那个", "一个", "一下", "我们", "大家", "你们", "他们", "可以", "需要", "完成", "准备", "一下儿", "已经", "没有", "还是", "或者", "相关", "进行", "工作", "时间", "本人", "负责",
+  "今天", "明天", "昨天", "现在", "刚才", "以后", "最近", "这个", "那个", "一个", "一下", "我们", "大家", "你们", "他们", "可以", "需要", "完成", "准备", "一下儿", "已经", "没有", "还是", "或者", "相关", "进行", "工作", "时间", "本人", "负责", "汇报", "讲稿", "文档", "作业", "小组", "同学", "老师", "截止", "部分", "内容",
+]);
+const HELP_GOAL_ASCII_STOP = new Set([
+  "ppt", "pptx", "doc", "docx", "pdf", "xls", "xlsx", "csv", "txt", "mp4", "mp3", "m4a", "wav", "png", "jpg", "jpeg", "webp", "zip", "rar", "http", "https", "www", "com", "url",
 ]);
 const NON_WORK_HELP_SOURCE_RE = /^(?:视频|音乐|游戏|直播)|文件传输助手/;
 
@@ -1152,7 +1158,7 @@ function helpGoalTokens(s: string): Set<string> {
   for (const m of raw.matchAll(/[\u4e00-\u9fff]+|[a-z0-9]+/g)) {
     const seg = m[0];
     if (/^[a-z0-9]+$/.test(seg)) {
-      if (seg.length >= 2) out.add(seg);
+      if (seg.length >= 2 && !HELP_GOAL_ASCII_STOP.has(seg)) out.add(seg);
     } else if (seg.length >= 2) {
       for (let i = 0; i + 1 < seg.length; i++) {
         const g = seg.slice(i, i + 2);
@@ -1989,7 +1995,7 @@ export function settleTodoOfferHelp(params: {
   let created = 0;
   for (let idx = 0; idx < acceptedItems.length; idx++) {
     const it = acceptedItems[idx];
-    if (!it.title || isLightweightMiniProgramTodo(it.title, it.quote) || isUnclaimedDivisionPlaceholderTodo(it.title) || NON_DELEGABLE_TODO_RE.test(it.title)) continue;
+    if (!it.title || isLightweightMiniProgramTodo(it.title, it.quote) || isUnclaimedDivisionPlaceholderTodo(it.title) || isNonDeliverableWorkTodo(it.title, it.quote) || NON_DELEGABLE_TODO_RE.test(it.title)) continue;
     const explicitFile = INFER_DELIVER_FILE.find(([re]) => re.test(`${it.title} ${it.quote}`))?.[1];
     const classified = classifyDelegableTodo(it.title, it.quote);
     const inferredFile = explicitFile ?? classified?.files;

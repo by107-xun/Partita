@@ -56,6 +56,10 @@ test("📋 这些绝不误进帮办：纯线下/考试/监考/值班/车票通�
   assert.equal(prepOfferOf(todo({ what: "帮同事找一个充电器或充电线", dueAt: "" }), NOW, false), null);
   assert.equal(prepOfferOf(todo({ what: "查看「课程」群抽签小程序：确认分工", dueAt: "" }), NOW, false), null);
   assert.equal(prepOfferOf(todo({ what: "去行政楼盖章交报告", dueAt: "" }), NOW, false), null);
+  assert.equal(prepOfferOf(todo({ what: "周三督促汇报同学早点到场" }), NOW, false), null, "督促/提醒同学到场不应判成做 PPT 和讲稿");
+  assert.equal(prepOfferOf(todo({ what: "提醒组员按时提交实验报告" }), NOW, false), null, "提醒组员提交不算起草报告");
+  assert.equal(prepOfferOf(todo({ what: "完成综合作业答题（截止时间：12月28日20:00）" }), NOW, false), null, "线上题库/综合答题不算起草文档");
+  assert.equal(prepOfferOf(todo({ what: "打印同学的论文并代为提交", dueAt: "" }), NOW, false), null, "打印并代交他人成稿属于线下跑腿，绝不起草");
   assert.equal(prepOfferOf(todo({ what: "把上次那份表发给阿木", dueAt: "" }), NOW, false), null);
   assert.equal(prepOfferOf(todo({ what: "应该是下周吧 他每周好像汇报十组" }), NOW, false), null);
   assert.equal(prepOfferOf(todo({ dueAt: new Date(NOW + 20 * DAY).toISOString() }), NOW, false), null, "汇报超 14 天太早不问");
