@@ -11,10 +11,13 @@ import { readyParcels } from "../parcels/store";
 import { dataPath } from "../paths";
 import { calendarEntries } from "../phone/calendarAgenda";
 import { privacyOn } from "../privacy";
-import { timetable } from "../schedule/store";
+import { extractVenueHint } from "../goals/prepCards";
+import { matchesCourseName } from "../goals/collectiveRelevance";
+import { isEntryActiveOn } from "../schedule/logic";
+import { currentTermStart, timetable } from "../schedule/store";
 import { envState } from "../state/envState";
 import { writeFileAtomic } from "../system/atomicWrite";
-import { appDayKey, appMdHm, appParts, getAppTimeZone } from "../timezone";
+import { appDayKey, appMdHm, appParts, appTimeAt, getAppTimeZone } from "../timezone";
 import { openTodos } from "../todos";
 import { getCachedWeather, type WeatherSnapshot } from "../weather";
 import { listSmartWatchers, type SmartWatcher } from "../goals/smartWatchers";
@@ -114,6 +117,7 @@ export interface ScheduleBlock {
   startMs: number;
   endMs: number;
   location?: string;
+  originNote?: string;
   source: "timetable" | "calendar" | "todo";
 }
 
@@ -362,6 +366,157 @@ export function extractUpcomingSocialMilestones(
   return out.sort((a, b) => a.daysUntil - b.daysUntil).slice(0, 3);
 }
 
+const ASYNC_DEADLINE_ONLY_RE =
+  /(?:截止|ddl|提交|上交|交作业|交报告|发给|发到群|发群里|上传|填写|填表|填报|报备|告知|回复|核对|汇总|买票|购票|抢票|退货|续费|缴费|打卡|携带|自带|带好|带齐|带电脑|带笔记本)/i;
+const LIVE_ATTENDANCE_RE =
+  /(?:上课|开会|例会|组会|会议|汇报|答辩|展示|演讲|上台|考试|笔试|机考|面试|测验|小测|讲座|论坛|研讨|实验课|做实验|上机|实训|监考|巡考|值班|实习|出差|出发|高铁|火车|航班|飞机|体检|挂号|看病|复诊|牙医|预约|约见|约饭|赴约|见面|聚餐|聚会|彩排|演出|比赛|训练|健身|理发|现场|到场|参加|出席|\bpre\b|presentation)/i;
+const IN_CLASS_OR_SUBEVENT_RE =
+  /(?:汇报|展示|演讲|上台|答辩|\bpre\b|presentation|随堂|课堂|小测|测验|考试|考核|期中|期末|笔试|机考|作业|实验|上机|签到|点名|考勤|调课|补课|换教室|带电脑|带笔记本|ppt|讲稿|讨论|分享|评讲|复盘|总结)/i;
+const SPECIFIC_ROOM_RE =
+  /[a-z]?\d{3,4}|(?:教室|会议室|实验室|报告厅|礼堂|机房|办公室|教学楼|实验楼|体育馆|操场|室|厅|馆)/i;
+const GENERIC_2CHAR_STEMS = new Set([
+  "专业", "课程", "大学", "现代", "基础", "综合", "应用", "理论", "实践", "实训",
+  "专题", "研究", "管理", "系统", "分析", "技术", "信息", "中国", "社会", "小组",
+  "工作", "日常", "安排", "活动", "通知", "提醒", "会议",
+]);
+const GENERIC_SCHEDULE_BIGRAMS = new Set([
+  "管理", "实务", "系统", "政策", "技术", "分析", "研究", "学术", "信息", "学生",
+  "课程", "专题", "实训", "实验", "写作", "方法", "导论", "概论", "原理", "基础",
+  "应用", "理论", "综合", "医学", "医药", "卫生", "企业", "社会", "经济", "法律",
+  "法规", "科学", "工程", "设计", "程序", "中国", "特色", "现代", "评估", "小组",
+  "汇报", "会议", "通知", "安排", "时间", "同学", "作业", "考试", "测验",
+]);
+
+export function isCompetingScheduleTodo(what: string): boolean {
+  const s = String(what || "").trim();
+  if (!s) return false;
+  return !(ASYNC_DEADLINE_ONLY_RE.test(s) && !LIVE_ATTENDANCE_RE.test(s));
+}
+
+function normScheduleText(s: string): string {
+  return String(s || "").replace(/[\s（()）【】\[\]·\-—_:：,，。！？!?/\\]+/g, "").toLowerCase();
+}
+
+function scheduleCoreTitle(title: string): string {
+  let out = String(title || "")
+    .replace(/[（(\[【][^）)\]】]*[）)\]】]/g, "")
+    .replace(/^(?:20\d{2}[./\-年])?(?:0?[1-9]|1[0-2])[./\-月](?:0?[1-9]|[12]\d|3[01])[日号]?\s*/g, "")
+    .replace(/^(?:今天|明天|后天|周[一二三四五六日天]|星期[一二三四五六日天]|上午|下午|晚上)\s*/g, "");
+  out = normScheduleText(out);
+  for (let i = 0; i < 3; i++) {
+    const next = out
+      .replace(/(?:第?[一二三四五六七八九十\d]+[班组]|(?:[a-z]\d?|\d+)班|(?:实验|理论|通识|必修|选修)?课程?|小组|班级)$/i, "")
+      .trim();
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function normRoom(loc?: string): string {
+  return String(loc || "").replace(/[\s\-—_·()（）【】\[\]]+/g, "").toLowerCase();
+}
+
+function roomsMatch(locA?: string, locB?: string): boolean {
+  const a = normRoom(locA);
+  const b = normRoom(locB);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if (a.length >= 3 && b.includes(a)) return true;
+  if (b.length >= 3 && a.includes(b)) return true;
+  return false;
+}
+
+function roomsExplicitlyDiffer(locA?: string, locB?: string): boolean {
+  const a = normRoom(locA);
+  const b = normRoom(locB);
+  return Boolean(a && b && !roomsMatch(a, b));
+}
+
+function specificScheduleBigrams(core: string): Set<string> {
+  const out = new Set<string>();
+  const runs = core.match(/[\u4e00-\u9fff]{2,}|[a-z0-9]{3,}/g) ?? [];
+  for (const run of runs) {
+    if (/^[a-z0-9]+$/.test(run)) {
+      out.add(run);
+      continue;
+    }
+    for (let i = 0; i + 2 <= run.length; i++) {
+      const bg = run.slice(i, i + 2);
+      if (!GENERIC_SCHEDULE_BIGRAMS.has(bg)) out.add(bg);
+    }
+  }
+  return out;
+}
+
+function areSameOrNestedScheduleEvents(a: ScheduleBlock, b: ScheduleBlock): boolean {
+  const na = normScheduleText(a.title);
+  const nb = normScheduleText(b.title);
+  if (na && nb && (na.includes(nb) || nb.includes(na))) return true;
+
+  const ca = scheduleCoreTitle(a.title);
+  const cb = scheduleCoreTitle(b.title);
+  if (ca.length >= 3 && (nb.includes(ca) || cb.includes(ca))) return true;
+  if (cb.length >= 3 && (na.includes(cb) || ca.includes(cb))) return true;
+
+  const closeStart = Math.abs(a.startMs - b.startMs) <= 15 * 60_000;
+  if (a.source !== b.source) {
+    if (ca.length === 2 && !GENERIC_2CHAR_STEMS.has(ca) && nb.includes(ca) && (IN_CLASS_OR_SUBEVENT_RE.test(b.title) || closeStart)) {
+      return true;
+    }
+    if (cb.length === 2 && !GENERIC_2CHAR_STEMS.has(cb) && na.includes(cb) && (IN_CLASS_OR_SUBEVENT_RE.test(a.title) || closeStart)) {
+      return true;
+    }
+  }
+
+  const course = a.source === "timetable" && b.source !== "timetable"
+    ? a
+    : b.source === "timetable" && a.source !== "timetable"
+      ? b
+      : null;
+  if (course) {
+    const other = course === a ? b : a;
+    const courseCore = scheduleCoreTitle(course.title);
+    const note = String(other.originNote || "").trim();
+    if (note) {
+      const linkedByNote = matchesCourseName(note, [course.title])
+        || (courseCore.length >= 3 && normScheduleText(note).includes(courseCore));
+      if (linkedByNote && (!roomsExplicitlyDiffer(course.location, other.location) || IN_CLASS_OR_SUBEVENT_RE.test(other.title))) {
+        return true;
+      }
+    }
+    const courseRoom = normRoom(course.location);
+    if (courseRoom.length >= 3 && SPECIFIC_ROOM_RE.test(course.location || "") && normScheduleText(other.title).includes(courseRoom) && IN_CLASS_OR_SUBEVENT_RE.test(other.title)) {
+      return true;
+    }
+  }
+
+  if (a.location && b.location && roomsMatch(a.location, b.location)) {
+    const specific = SPECIFIC_ROOM_RE.test(a.location) || SPECIFIC_ROOM_RE.test(b.location);
+    if (specific || (course && IN_CLASS_OR_SUBEVENT_RE.test((course === a ? b : a).title))) {
+      return true;
+    }
+  }
+
+  if (a.source !== b.source && Math.abs(a.startMs - b.startMs) <= 30 * 60_000 && !roomsExplicitlyDiffer(a.location, b.location)) {
+    const ga = specificScheduleBigrams(ca);
+    const gb = specificScheduleBigrams(cb);
+    const denom = Math.min(ga.size, gb.size);
+    if (denom >= 2) {
+      let hits = 0;
+      for (const g of ga) if (gb.has(g)) hits++;
+      if (hits >= 2 && hits / denom >= 0.5) return true;
+    }
+  }
+
+  return false;
+}
+
+function clipScheduleTitle(s: string, max = 18): string {
+  const t = String(s || "").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
 export function detectScheduleConflicts(
   blocks: readonly ScheduleBlock[],
   now = Date.now(),
@@ -371,15 +526,14 @@ export function detectScheduleConflicts(
     .filter((b) => Number.isFinite(b.startMs) && Number.isFinite(b.endMs) && b.endMs > b.startMs && b.endMs > now && b.startMs <= now + 36 * 3_600_000)
     .sort((a, b) => a.startMs - b.startMs);
   const out: ScheduleConflictHint[] = [];
-  const normTitle = (s: string) => s.replace(/[\s（()）【】\[\]·\-—:：]/g, "").toLowerCase();
 
   for (let i = 0; i < win.length; i++) {
     for (let j = i + 1; j < win.length; j++) {
       const a = win[i];
       const b = win[j];
       if (b.startMs - a.endMs > 15 * 60_000) break;
-      const na = normTitle(a.title);
-      const nb = normTitle(b.title);
+      const na = normScheduleText(a.title);
+      const nb = normScheduleText(b.title);
       if (na && nb && (na.includes(nb) || nb.includes(na))) continue;
 
       const overlapMin = Math.round((Math.min(a.endMs, b.endMs) - b.startMs) / 60_000);
@@ -388,18 +542,19 @@ export function detectScheduleConflicts(
       const bTime = appMdHm(b.startMs, tz);
 
       if (overlapMin >= 10) {
+        if (areSameOrNestedScheduleEvents(a, b)) continue;
         out.push({
           id: `conflict:overlap:${a.id}:${b.id}`,
           kind: "overlap",
           startsInHours,
-          title: `日程撞车：「${a.title.slice(0, 16)}」与「${b.title.slice(0, 16)}」重叠约 ${overlapMin} 分钟`,
+          title: `日程撞车：「${clipScheduleTitle(a.title)}」与「${clipScheduleTitle(b.title)}」重叠约 ${overlapMin} 分钟`,
           detail: `${aTime}「${a.title}」撞上 ${bTime}「${b.title}」，建议提前协调改期、请假或分派顺序`,
         });
       } else {
         const gapMin = Math.round((b.startMs - a.endMs) / 60_000);
         const locA = (a.location || "").trim();
         const locB = (b.location || "").trim();
-        if (gapMin >= 0 && gapMin <= 15 && locA && locB && locA.toLowerCase() !== locB.toLowerCase()) {
+        if (gapMin >= 0 && gapMin <= 15 && locA && locB && !roomsMatch(locA, locB)) {
           out.push({
             id: `conflict:commute:${a.id}:${b.id}`,
             kind: "tight_commute",
@@ -864,6 +1019,7 @@ function collectLiveSignals(now: number, busyOrQuiet: boolean): LifeAutonomySign
     } catch {  }
     try {
       const tt = timetable();
+      const termStart = currentTermStart();
       for (const offset of [0, 1]) {
         const dMs = now + offset * 86_400_000;
         const dp = appParts(dMs, tz);
@@ -871,11 +1027,12 @@ function collectLiveSignals(now: number, busyOrQuiet: boolean): LifeAutonomySign
         const weekday = dow === 0 ? 7 : dow;
         for (const e of tt) {
           if (e.weekday !== weekday || !e.start || !e.end) continue;
+          if (!isEntryActiveOn(e, dMs, termStart)) continue;
           const [sh, sm] = e.start.split(":").map(Number);
           const [eh, em] = e.end.split(":").map(Number);
           if (!Number.isFinite(sh) || !Number.isFinite(eh)) continue;
-          const sMs = Date.UTC(dp.year, dp.month - 1, dp.day, sh - 8, sm || 0);
-          const eMs = Date.UTC(dp.year, dp.month - 1, dp.day, eh - 8, em || 0);
+          const sMs = appTimeAt(dMs, sh, sm || 0, tz);
+          const eMs = appTimeAt(dMs, eh, em || 0, tz);
           if (eMs > sMs) blocks.push({ id: `tt:${e.id}:${offset}`, title: e.course, startMs: sMs, endMs: eMs, location: e.place, source: "timetable" });
         }
       }
@@ -883,9 +1040,19 @@ function collectLiveSignals(now: number, busyOrQuiet: boolean): LifeAutonomySign
     try {
       for (const t of openTodos(60)) {
         if (!t.dueAt || !/T\d{2}:\d{2}/.test(t.dueAt)) continue;
+        if (!isCompetingScheduleTodo(t.what)) continue;
         const sMs = Date.parse(t.dueAt);
         if (Number.isFinite(sMs) && sMs > now && sMs <= now + 36 * 3_600_000) {
-          blocks.push({ id: `todo:${t.id}`, title: t.what, startMs: sMs, endMs: sMs + 45 * 60_000, source: "todo" });
+          const venue = extractVenueHint(t.what, t.originNote || "");
+          blocks.push({
+            id: `todo:${t.id}`,
+            title: t.what,
+            startMs: sMs,
+            endMs: sMs + 45 * 60_000,
+            ...(venue ? { location: venue } : {}),
+            ...(t.originNote ? { originNote: t.originNote } : {}),
+            source: "todo",
+          });
         }
       }
     } catch {  }

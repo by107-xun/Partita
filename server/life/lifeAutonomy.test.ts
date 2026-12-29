@@ -8,6 +8,7 @@ import {
   extractSubscriptionAlerts,
   extractTripPrepHints,
   extractUpcomingSocialMilestones,
+  isCompetingScheduleTodo,
   type LifeAutonomySignals,
 } from "./lifeAutonomy";
 
@@ -209,4 +210,89 @@ test("Muse-grade domains: scheduleConflicts detects overlap & tight commute, tri
   assert.ok(res.cards.some((c) => c.domain === "scheduleConflicts"));
   assert.ok(res.cards.some((c) => c.domain === "tripPrep"));
   assert.ok(res.cards.some((c) => c.domain === "subscriptionGuard"));
+});
+
+test("scheduleConflicts ignores in-class activities of the same course (class suffix, originNote link, same classroom, reordered title) while keeping genuine conflicts", () => {
+  const now = atTime("2026-12-29T10:00");
+
+  // 1. Course with section suffix ("1班") vs in-class group presentation todo at class start
+  assert.deepEqual(
+    detectScheduleConflicts(
+      [
+        { id: "tt:1", title: "公共政策导论1班", startMs: atTime("2026-12-29T18:30"), endMs: atTime("2026-12-29T20:50"), location: "教A-201", source: "timetable" },
+        { id: "todo:1", title: "12.29公共政策导论18组汇报：负责第二章上台，补齐PPT信息", startMs: atTime("2026-12-29T18:30"), endMs: atTime("2026-12-29T19:15"), source: "todo" },
+      ],
+      now,
+      TZ,
+    ),
+    [],
+    "course section suffix + in-class presentation should not be flagged as overlap conflict",
+  );
+
+  // 2. Todo title omits course name, but originNote links it to the course chat group
+  assert.deepEqual(
+    detectScheduleConflicts(
+      [
+        { id: "tt:2", title: "应用统计学（A班）", startMs: atTime("2026-12-29T14:00"), endMs: atTime("2026-12-29T15:40"), location: "教B-305", source: "timetable" },
+        {
+          id: "todo:2",
+          title: "随堂考核：带电脑完成综述撰写",
+          startMs: atTime("2026-12-29T14:00"),
+          endMs: atTime("2026-12-29T14:45"),
+          originNote: "微信原话（微信群「应用统计学课程群」，叫到你）：本节课进行随堂考核",
+          source: "todo",
+        },
+      ],
+      now,
+      TZ,
+    ),
+    [],
+    "in-class quiz/assessment linked via originNote to the same course is nested, not conflicting",
+  );
+
+  // 3. Same specific classroom + exam/subevent even when title uses shorter subject word
+  assert.deepEqual(
+    detectScheduleConflicts(
+      [
+        { id: "tt:3", title: "学术英语读写2班", startMs: atTime("2026-12-29T09:00"), endMs: atTime("2026-12-29T10:40"), location: "B304", source: "timetable" },
+        { id: "todo:3", title: "B304 英语期末考试", startMs: atTime("2026-12-29T09:00"), endMs: atTime("2026-12-29T09:45"), location: "B304", source: "todo" },
+      ],
+      now,
+      TZ,
+    ),
+    [],
+    "same classroom exam during the same course slot is not a conflict",
+  );
+
+  // 4. Cross-source reordered same-event title (calendar vs todo)
+  assert.deepEqual(
+    detectScheduleConflicts(
+      [
+        { id: "cal:1", title: "星图课题组每周例会", startMs: atTime("2026-12-29T16:00"), endMs: atTime("2026-12-29T17:00"), source: "calendar" },
+        { id: "todo:4", title: "每周星图课题组例会汇报", startMs: atTime("2026-12-29T16:00"), endMs: atTime("2026-12-29T16:45"), source: "todo" },
+      ],
+      now,
+      TZ,
+    ),
+    [],
+    "reordered same-event across calendar and todo should not be flagged as conflict",
+  );
+
+  // 5. Genuine conflict: unrelated exam proctoring/meeting during a course in a different room
+  const realConflict = detectScheduleConflicts(
+    [
+      { id: "tt:5", title: "公共政策导论1班", startMs: atTime("2026-12-29T18:30"), endMs: atTime("2026-12-29T20:50"), location: "教A-201", source: "timetable" },
+      { id: "todo:5", title: "学院期末巡考动员会", startMs: atTime("2026-12-29T19:00"), endMs: atTime("2026-12-29T19:45"), location: "实验楼C302", source: "todo" },
+    ],
+    now,
+    TZ,
+  );
+  assert.equal(realConflict.length, 1);
+  assert.equal(realConflict[0].kind, "overlap");
+
+  // 6. Async deadline/notify-only todos vs physical attendance todos
+  assert.equal(isCompetingScheduleTodo("18:30前提交实验报告给学委"), false);
+  assert.equal(isCompetingScheduleTodo("确定回家车票后告知班长"), false);
+  assert.equal(isCompetingScheduleTodo("12.29公共政策导论18组汇报：负责第二章上台"), true);
+  assert.equal(isCompetingScheduleTodo("去B311帮忙监考"), true);
 });
