@@ -1,6 +1,6 @@
 import { cleanWhat, WHAT_MIN_OVERLAP, whatOverlap } from "../judge/todoJudge";
 import { clearPendingIf } from "../state/askState";
-import { closeTodo, editTodo, todoById, lastManualDecisionAt, lastTaskChangeAt, openTodos, reopenedByOwner, setTodoTimeFromCard } from "../todos";
+import { closeTodo, editTodo, todoById, lastManualDecisionAt, lastTaskChangeAt, openTodos, reopenedSuppressesEvidence, setTodoTimeFromCard } from "../todos";
 import { isAssumedOrPeriodEndPhrase, isFutureFixedScheduleBlockedFromDone } from "../todoLogic";
 import { pendingOffers, resolveOfferItem } from "../screenrec/offers";
 import { openEventOffers, otherTookIt, retireEventOffer } from "./eventOffers";
@@ -24,7 +24,8 @@ import { ownerAliases } from "../ownerAliases";
 import { textMentionsPersonAlias } from "../personAliasGraph";
 import { isReceivedLine, noteReceived } from "../tickets/received";
 import { logProof } from "../tickets/proofs";
-import { DELIVERABLE_EXT, deliverableMismatch, distinctiveAcronyms, distinctiveTokens, ownSentFiles, scoreTodoForFile, sentFor } from "./sentDone";
+import { DELIVERABLE_EXT, DRAFT_FILENAME_RE, deliverableMismatch, distinctiveAcronyms, distinctiveTokens, groupTopicMatches, ownSentFiles, peerSentFiles, scoreTodoForFile, sentDoneFor, sentFor } from "./sentDone";
+import { sharedClue } from "../readyFiles";
 import { resolveScheduleAnchorTime } from "../context/groundingPacket";
 import { requestedByPeer, recipientAliases, deliveryMilestone, fileMilestoneUpdates, uniqueGroupId } from "./deliveryEvidence";
 import { timetable } from "../schedule/store";
@@ -32,6 +33,7 @@ import { calendarEntries } from "../phone/calendarAgenda";
 import {
   type DivisionLedger,
   extractNumberedDivisionSlots,
+  extractPrimaryDivisionSlots,
   forbiddenPeerDivisionMutation,
   formatDivisionForPrompt,
   isPeerAckDownstreamHandoff,
@@ -69,6 +71,10 @@ const DONE_REPLY_NOTICE = /(?:投|签|交|填|办|做|发|寄|考|测|核|看|�
 const SHORT_CONFIRM_REPLY = /^(?:[1１]|已.{0,6}|[√✓✔]|ok|好的|收到|投了|签了|去了|交了|填了|办了|搞定|完成)/i;
 const EVENT_DONE_PAIRS: readonly { done: RegExp; target: RegExp }[] = [
   { done: /(?:考|测)(?:完|好|过|结束)/, target: /考试|期末|期中|测验|笔试|机试/ },
+  {
+    done: /(?:(?:汇报|答辩|演讲|展示|宣讲|路演|试讲|上台|讲演)(?:已经?|都|刚|总算|终于)?(?:做|讲|展|演|弄|搞)?(?:完|好|过|结束|搞定|(?:熬|挺|扛|度)过去)|(?:总算|终于|刚刚?|已经?|也|都)(?:讲|演|展|答辩|汇报)(?:完|好|过)(?:了|啦)|(?:讲|汇报|答辩|展示|上台)完(?:了|啦)|下台(?:了|啦)|把.{0,12}(?:汇报|答辩|演讲|展示|考试|面试|上台)(?:熬|挺|扛|度)过去(?:了|啦))/,
+    target: /汇报|答辩|上台|演讲|展示|宣讲|路演|试讲|开题|预答辩|中期检查|\bpre\b|presentation/i,
+  },
   { done: /开完(?:会|了)|散会了|会开完了/, target: /开会|会议|例会|周会|组会|研讨|讨论会|评审/ },
   { done: /上完(?:课|了)|下课了|课上完了/, target: /上课|课程|讲座|实验课/ },
   { done: /面完(?:试|了)|面试完/, target: /面试/ },
@@ -102,8 +108,20 @@ function privateChatName(from: string): string {
   return m?.[1]?.split(/[-—_（(\s]/)[0]?.replace(/[\d.]+$/, "") ?? "";
 }
 
+const NEXT_EVENT_CONTRAST_TAIL = /[，,。；;！!\s]+(?:(?:下周|明天|后天|本周|这周|周[一二三四五六日天]|星期[一二三四五六日天]|接下来|后面|剩下|之后)(?:就剩|只剩|还有|再应付|再准备|就是).{0,32})$/;
+
+export function stripUnrelatedNextEventClause(text: string): string {
+  const s = String(text || "").trim();
+  if (!s) return s;
+  const trimmed = s.replace(NEXT_EVENT_CONTRAST_TAIL, "").trim();
+  if (trimmed && trimmed !== s && EVENT_DONE_PAIRS.some((p) => p.done.test(trimmed))) {
+    return trimmed;
+  }
+  return s;
+}
+
 export function matchesEventCompletion(text: string, target: string, dueAt?: string, now?: number): boolean {
-  const body = text.replace(/^[^：:\n]{1,24}[：:]/gm, " ");
+  const body = stripUnrelatedNextEventClause(text.replace(/^[^：:\n]{1,24}[：:]/gm, " "));
   if (NOT_YET.test(body)) return false;
   const hit = EVENT_DONE_PAIRS.some((p) => p.done.test(body) && p.target.test(target));
   if (!hit) return false;
@@ -224,7 +242,7 @@ export function openItemsFrom(from: string, now = Date.now(), material = "", rec
   const exactEvidence = new Set<Omit<FollowItem, "ref">>();
   const crossOtherCands: Omit<FollowItem, "ref">[] = [];
   for (const t of openTodos(80)) {
-    if (t.origin === "residue" || reopenedByOwner(t.id) || t.originNote.includes("仅本机")) continue;
+    if (t.origin === "residue" || reopenedSuppressesEvidence(t, capturedAt) || t.originNote.includes("仅本机")) continue;
     const createdMs = Date.parse(t.createdAt);
     const dueMs = Date.parse(t.dueAt);
     if (now - createdMs > windowMs && !(dueMs >= now - TODO_WINDOW_MS)) continue;
@@ -271,8 +289,16 @@ export function openItemsFrom(from: string, now = Date.now(), material = "", rec
       isGroupSource(from) &&
       peerName.length >= 2 &&
       recentLines.some((l) => l.trim().startsWith(`${peerName}：`) || l.trim().startsWith(`${peerName}:`));
-    if (!from || (!ownerRepliedHere && !phoneSubmitted && !sessionSource && !samePeerInGroup)) continue;
-    if (ownerRepliedHere && (exactEvidence.has(entry) || actions.some(a => actionFits(entry, a)) || sharesConcreteTopic(ownerText, t.what) || (quote && sharesConcreteTopic(ownerText, targetText)) || matchesEventCompletion(ownerText, targetText, t.dueAt, now))) {
+    const peerUploadedFiles = isGroupSource(from) ? peerSentFiles(recentLines) : [];
+    const peerRelayedOwnerFile =
+      peerUploadedFiles.length > 0
+      && groupTopicMatches(t.what, chatLabelOf(from))
+      && peerUploadedFiles.some((pf) => ownerPreviouslySentFile({ id: t.id, originNote: t.originNote }, pf.fileName, []));
+    if (!from || (!ownerRepliedHere && !phoneSubmitted && !sessionSource && !samePeerInGroup && !peerRelayedOwnerFile)) continue;
+    const groupPeerMatch = isGroupSource(from) && groupTopicMatches(t.what, chatLabelOf(from));
+    if (peerRelayedOwnerFile) {
+      crossOwnerCands.push(entry);
+    } else if (ownerRepliedHere && (exactEvidence.has(entry) || actions.some(a => actionFits(entry, a)) || groupPeerMatch || sharesConcreteTopic(ownerText, t.what) || (quote && sharesConcreteTopic(ownerText, targetText)) || matchesEventCompletion(ownerText, targetText, t.dueAt, now))) {
       crossOwnerCands.push(entry);
     } else if (sharesConcreteTopic(recentText, t.what) || (quote && sharesConcreteTopic(recentText, targetText)) || (phoneSubmitted && matchesEventCompletion(recentText, targetText, t.dueAt, now))) {
       crossOtherCands.push(entry);
@@ -554,7 +580,7 @@ export function validGroupDoneQuote(
   before: readonly string[] = [],
 ): boolean {
   const q = quote.trim();
-  if (NOT_YET.test(stripPeerDownstreamClauseForNotYet(q))) return false;
+  if (NOT_YET.test(stripUnrelatedNextEventClause(stripPeerDownstreamClauseForNotYet(q)))) return false;
   if (q.startsWith("我（主人自己）")) return true;
   const sq = (s: string) => s.replace(/\s+/g, "");
   const body = q.replace(/^[^：:]{1,20}[：:]/, "");
@@ -656,9 +682,47 @@ export function ambiguousDoneTarget(item: FollowItem, items: readonly FollowItem
 
 export interface Followup { deliveryVerified?: boolean; item: FollowItem; state: "done" | "cancelled" | "time" | "taken" | "detail"; quote: string; dueAt: string; evidenceAt?: number;  what?: string;  deliveredFiles?: string[] }
 
-const FILE_DELIVERY_SAID = /(?:这里|这|附件|上面|刚发(?:过去)?的?|发来(?:的)?)(?:是|就是).{0,24}(?:表|表格|文档|文件|数据|分布|报告|PPT|幻灯片|材料|结果|代码|脚本|清单|方案|汇总|图|PDF|Excel|Word|压缩包)|(?:发|传|交|提交)(?:给你|给您|你|您|过去|一下|出来|上去)?了|(?:整理|做|改|写|跑|汇|整|弄)好了|麻烦(?:查收|看一下|看看|收一下)|请(?:查收|审阅)/i;
+const FILE_DELIVERY_SAID = /(?:这里|这|附件|上面|刚发(?:过去)?的?|发来(?:的)?)(?:是|就是).{0,24}(?:表|表格|文档|文件|数据|分布|报告|PPT|幻灯片|材料|结果|代码|脚本|清单|方案|汇总|图|PDF|Excel|Word|压缩包)|(?:发|传|交|提交)(?:在|到|进|至)?(?:群里?|群内|给你|给您|你|您|过去|一下|出来|上去)?[了啦]|(?:整理|做|改|写|跑|汇|整|弄)好[了啦]|麻烦(?:大家|各位|你们|你|您)?(?:查收|看一下|看看|收一下|核对)|请(?:查收|审阅)|(?:大家|各位)(?:看一下|看看)/i;
 const FILE_DELIVERY_DRAFT = /草稿|半成品|先看个大概|先发一半|还没(?:做完|弄完|改完|跑完|整理完)|未完成|未定稿|先发个框架|占位/;
 const HANDOFF_AFTER_REVISION_RE = /(?:改一下|修改|重发|重做|不对|有(?:点|些)?问题|缺少|少了|漏了|打不开|乱码|发错|补一下)/;
+const FUTURE_EVENT_HEAD_RE = /(?:汇报|答辩|展示|演讲|开会|例会|组会|会议|面试|考试|上课|考核)/;
+const PURE_PREP_TAIL_RE = /^(?:基于[^，,；;。]{0,14})?(?:完成|制作|准备|整理|汇总|补充|写好?|做|发|提交).{0,36}(?:PPT|pptx?|幻灯片|课件|讲稿|文档|材料|表格|报告|封面|分工|第?[一二三四五六七八九十\d\-–—]+部分)/i;
+const UNFINISHED_LIVE_IN_TAIL_RE = /(?:上台|主讲|演讲|答辩|到场|签到|参会|参加|出差|监考|巡考|带电脑|携带)/;
+
+export function stripCompletedPrepClause(what: string): string | null {
+  const m = /^([^：:]{3,28})[：:]\s*(.+)$/.exec(String(what || "").trim());
+  if (!m) return null;
+  const head = m[1].trim();
+  const tail = m[2].trim();
+  if (!FUTURE_EVENT_HEAD_RE.test(head) || /已提交/.test(head)) return null;
+  if (!PURE_PREP_TAIL_RE.test(tail) || UNFINISHED_LIVE_IN_TAIL_RE.test(tail)) return null;
+  const tag = /(?:ppt|pptx?|幻灯片|课件)/i.test(tail) ? "PPT 已提交" : "材料已提交";
+  return `${head}（${tag}）`;
+}
+
+function sharesDivisionPart(a: string, b: string): boolean {
+  const sa = extractPrimaryDivisionSlots(a);
+  if (!sa.size) return false;
+  const sb = extractPrimaryDivisionSlots(b);
+  return [...sa].some((x) => sb.has(x));
+}
+
+function ownerPreviouslySentFile(
+  item: { id: number | string; originNote?: string },
+  fileName: string,
+  before: readonly string[],
+): boolean {
+  const targetLow = fileName.trim().toLowerCase();
+  if (!targetLow) return false;
+  if (ownSentFiles(before).some((fn) => fn.toLowerCase() === targetLow)) return true;
+  if (typeof item.id === "number" && sentDoneFor(item.id)?.name.toLowerCase() === targetLow) return true;
+  const note = String(item.originNote ?? "");
+  if (note && note.toLowerCase().includes(targetLow)) {
+    const escaped = fileName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`我（主人自己）[：:]?\\s*发来文件[：:]\\s*${escaped}`, "i").test(note)) return true;
+  }
+  return false;
+}
 
 function matchDeliveredFileForHandoff(item: FollowItem, from: string, fileName: string): boolean {
   if (!DELIVERABLE_EXT.test(fileName)) return false;
@@ -675,7 +739,7 @@ const POLITE_REVISE_TAIL = /[，,。；;、\s]*(?:如果|若|要是).{0,24}(?:�
 function isExplicitDeliveryLine(line: string): boolean {
   const raw = line.trim();
   if (!raw.startsWith("我（主人自己）")) return false;
-  if (/^我（主人自己）\s*(?:发来文件|发了图片|转发了聊天记录)[：:]/.test(raw)) return false;
+  if (/^我（主人自己）[：:]?\s*(?:发来文件|发了图片|转发了聊天记录)[：:]/.test(raw)) return false;
   const body = raw.replace(/^我（主人自己）[：:]?\s*/, "").trim();
   if (!body || body.length > 200 || FILE_DELIVERY_DRAFT.test(body)) return false;
   const mainClause = body.replace(POLITE_REVISE_TAIL, "").trim() || body;
@@ -740,7 +804,7 @@ export function validCrossChatDone(
   }
   const body = q.replace(/^我（主人自己）(?:\s*接龙了)?[：:]\s*/, "");
   const isSolitaire = q.includes("接龙了");
-  if (NOT_YET.test(body)) return false;
+  if (NOT_YET.test(stripUnrelatedNextEventClause(body))) return false;
   const sq = (s: string) => s.replace(/\s+/g, "");
   const qSq = sq(q);
   const idx = points.findIndex((p) => { const ps = sq(p); return ps.includes(qSq) || qSq.includes(ps); });
@@ -862,8 +926,8 @@ export function parseFollowups(
     if (state === "taken" && (!otherTookIt(from, points, quote) || ownClaimed(from, item, points, saidAt, now))) continue;
     if (state === "cancelled" && !validCancelQuote(item, quote, points, before, from, now, aliases)) continue;
     if (state === "done") {
-      if (NOT_YET.test(stripPeerDownstreamClauseForNotYet(quote)) || completionIsConditional(quote) || isStartOrOpeningOnlyQuote(quote, before, points)
-        || (sources.length && sources.every(line => completionIsConditional(line) || NOT_YET.test(stripPeerDownstreamClauseForNotYet(currentReply(line)))))) continue;
+      if (NOT_YET.test(stripUnrelatedNextEventClause(stripPeerDownstreamClauseForNotYet(quote))) || completionIsConditional(quote) || isStartOrOpeningOnlyQuote(quote, before, points)
+        || (sources.length && sources.every(line => completionIsConditional(line) || NOT_YET.test(stripUnrelatedNextEventClause(stripPeerDownstreamClauseForNotYet(currentReply(line))))))) continue;
     }
     if (state === "done" && item.kind === "todo") {
       const plan = taskConditions(item);
@@ -890,8 +954,8 @@ export function parseFollowups(
       if (partialAttendance(item.what, action) || (action && points.slice(i + 1).some(ownerCorrection))) continue;
     }
     if (state === "done" && item.recipient && !quote.startsWith("我（主人自己）")) continue;
-    const quotedFile = /^我（主人自己）\s*发来文件[：:]\s*(.+?)(?:，正文：「.*)?$/.exec(quote.trim())?.[1]?.trim() ?? "";
-    const ownerComp = points.filter((p) => p.trim().startsWith("我（主人自己）") && !/^我（主人自己）\s*发来文件[：:]/.test(p.trim())).join(" ");
+    const quotedFile = /^我（主人自己）[：:]?\s*发来文件[：:]\s*(.+?)(?:，正文：「.*|（已读取.*|\(已读取.*)?$/.exec(quote.trim())?.[1]?.trim() ?? "";
+    const ownerComp = points.filter((p) => p.trim().startsWith("我（主人自己）") && !/^我（主人自己）[：:]?\s*发来文件[：:]/.test(p.trim())).join(" ");
     if (state === "done" && quotedFile && deliverableMismatch(item.what, quotedFile, ownerComp)) continue;
     if (state === "done" && isGroupSource(from) && !validGroupDoneQuote(quote, points, aliases, item, before)) continue;
     if (state === "done" && isGroupSource(from) && !validBareOneDone(quote, points, before)) continue;
@@ -919,7 +983,10 @@ export function parseFollowups(
         if (fits.length !== 1 || fits[0] !== item) continue;
       }
     }
-    if ((state === "done" || state === "cancelled") && ambiguousDoneTarget(item, items, quote, points, from)) continue;
+    const ambPool = state === "done"
+      ? items.filter((x) => x.ref === item.ref || x.kind !== "todo" || !isFutureFixedScheduleBlockedFromDone({ what: x.what, dueAt: x.dueAt }, now, saidAt))
+      : items;
+    if ((state === "done" || state === "cancelled") && ambiguousDoneTarget(item, ambPool, quote, points, from)) continue;
     if (state === "done" && from && !restAsked(from, item.what, saidAt - TODO_WINDOW_MS, now)) continue;
     if (state === "detail") {
       const what = cleanWhat(o.what);
@@ -1069,35 +1136,170 @@ export function parseFollowups(
     seen.add(item.ref);
     out.push({ item, state: "done", quote: fullLine.trim(), dueAt: "" });
   }
-  const deliverableFiles = ownSentFiles(points).filter((n) => DELIVERABLE_EXT.test(n));
-  const deliveryLines = points.filter(isExplicitDeliveryLine);
-  if (deliverableFiles.length && deliveryLines.length) {
+  const batchFiles = ownSentFiles(points).filter((n) => DELIVERABLE_EXT.test(n));
+  const recentPrior = before.slice(-4);
+  const priorFiles = ownSentFiles(recentPrior).filter((n) => DELIVERABLE_EXT.test(n));
+  const batchDeliveryLines = points.filter(isExplicitDeliveryLine);
+  const priorDeliveryLines = recentPrior.filter(isExplicitDeliveryLine);
+  const ownerBatchDraft = points.some((p) => p.trim().startsWith("我（主人自己）") && FILE_DELIVERY_DRAFT.test(p));
+  const deliverableFiles = batchFiles.length ? batchFiles : (batchDeliveryLines.length ? priorFiles : []);
+  const deliveryLines = batchDeliveryLines.length ? batchDeliveryLines : (batchFiles.length ? priorDeliveryLines : []);
+  const hasExplicitDeliveryText = deliveryLines.length > 0;
+  const allowSilentGroupSubmit = !hasExplicitDeliveryText && batchFiles.length > 0 && isGroupSource(from);
+  const isFutureCompoundPrep = (it: FollowItem): boolean => {
+    if (!stripCompletedPrepClause(it.what)) return false;
+    if (isFutureFixedScheduleBlockedFromDone({ what: it.what, dueAt: it.dueAt }, now, saidAt)) return true;
+    const dueMs = it.dueAt ? Date.parse(it.dueAt) : Number.NaN;
+    return Number.isFinite(dueMs) && dueMs > now + 15 * 60_000;
+  };
+  if (deliverableFiles.length && (hasExplicitDeliveryText || allowSilentGroupSubmit) && !ownerBatchDraft) {
     const alreadyConsumed = new Set(out.flatMap((x) => (x.deliveredFiles ?? []).map((n) => n.toLowerCase())));
     const deliveryText = deliveryLines.map((l) => l.trim().replace(/^我（主人自己）[：:]?\s*/, "")).join(" ");
-    const deliveryQuote = deliveryLines[0].trim();
+    const label = chatLabelOf(from);
+    const matchesFileTarget = (it: FollowItem, fileName: string): boolean => {
+      if (seen.has(it.ref) || it.kind !== "todo" || it.timeOnly) return false;
+      const stem = fileName.replace(/\.[^.]+$/, "");
+      if (!hasExplicitDeliveryText) {
+        if (DRAFT_FILENAME_RE.test(fileName)) return false;
+        const groupAligned = !it.crossChat || (Boolean(label) && groupTopicMatches(it.what, label));
+        return groupAligned && !deliverableMismatch(it.what, fileName, "") && sharesDivisionPart(it.what, stem);
+      }
+      if (!it.crossChat) {
+        if (sentFor(it.what, from, [fileName], { companionText: deliveryText }) === fileName) return true;
+        return !deliverableMismatch(it.what, fileName, deliveryText)
+          && (sharesDivisionPart(it.what, `${stem} ${deliveryText}`) || sharesConcreteTopic(deliveryText, it.what));
+      }
+      if (sentFor(it.what, from, [fileName], { crossChat: true, companionText: deliveryText }) !== fileName) return false;
+      const groupAligned = isGroupSource(from) && Boolean(label) && groupTopicMatches(it.what, label);
+      return Boolean(sharedClue(it.what, stem))
+        || (groupAligned && (sharesDivisionPart(it.what, `${stem} ${deliveryText}`) || sharesConcreteTopic(deliveryText, it.what)));
+    };
     for (const fileName of deliverableFiles) {
       if (alreadyConsumed.has(fileName.toLowerCase())) continue;
-      const cands = items.filter(
-        (it) => !seen.has(it.ref) && it.kind === "todo" && !it.crossChat
-          && sentFor(it.what, from, [fileName], { companionText: deliveryText }) === fileName,
+      const quoteFromBatch = batchDeliveryLines[0]?.trim()
+        || points.find((p) => p.trim().startsWith("我（主人自己）") && p.includes(fileName))?.trim()
+        || "";
+      if (!quoteFromBatch) continue;
+      const allMatched = items.filter((it) => matchesFileTarget(it, fileName));
+      if (!allMatched.length) continue;
+
+      const doneCands = allMatched.filter(
+        (it) => !isFutureFixedScheduleBlockedFromDone({ what: it.what, dueAt: it.dueAt }, now, saidAt) && !isFutureCompoundPrep(it) && !deliveryMilestone(it.what),
       );
-      if (!cands.length) continue;
-      let winner = cands[0];
-      if (cands.length > 1) {
-        const scored = cands
-          .map((it) => ({
-            it,
-            score: scoreTodoForFile(it.what, cands.filter((x) => x.ref !== it.ref).map((x) => x.what), fileName, from, deliveryText),
-          }))
-          .sort((a, b) => b.score - a.score);
-        if (scored[0].score <= scored[1].score) continue;
-        winner = scored[0].it;
+      const prepStripCands = allMatched.filter((it) => isFutureCompoundPrep(it));
+
+      let used = false;
+      if (doneCands.length) {
+        let winner = doneCands[0];
+        let tie = false;
+        if (doneCands.length > 1) {
+          const scored = doneCands
+            .map((it) => ({
+              it,
+              score: scoreTodoForFile(it.what, doneCands.filter((x) => x.ref !== it.ref).map((x) => x.what), fileName, from, deliveryText),
+            }))
+            .sort((a, b) => b.score - a.score);
+          if (scored[0].score <= scored[1].score) tie = true;
+          else winner = scored[0].it;
+        }
+        const donePool = items.filter(
+          (x) => x.ref === winner.ref || x.kind !== "todo" || (!isFutureFixedScheduleBlockedFromDone({ what: x.what, dueAt: x.dueAt }, now, saidAt) && !isFutureCompoundPrep(x)),
+        );
+        if (!tie && !ambiguousDoneTarget(winner, donePool, quoteFromBatch, [...recentPrior, ...points], from)
+          && (!from || restAsked(from, winner.what, saidAt - TODO_WINDOW_MS, now))) {
+          seen.add(winner.ref);
+          used = true;
+          out.push({ item: winner, state: "done", quote: quoteFromBatch, dueAt: "", deliveredFiles: [fileName], deliveryVerified: true });
+        }
       }
-      if (ambiguousDoneTarget(winner, items, deliveryQuote, points, from)) continue;
-      if (from && !restAsked(from, winner.what, saidAt - TODO_WINDOW_MS, now)) continue;
-      seen.add(winner.ref);
-      alreadyConsumed.add(fileName.toLowerCase());
-      out.push({ item: winner, state: "done", quote: deliveryQuote, dueAt: "", deliveredFiles: [fileName] });
+
+      if (prepStripCands.length) {
+        let prepWinner = prepStripCands[0];
+        let prepTie = false;
+        if (prepStripCands.length > 1) {
+          const scored = prepStripCands
+            .map((it) => ({
+              it,
+              score: scoreTodoForFile(it.what, prepStripCands.filter((x) => x.ref !== it.ref).map((x) => x.what), fileName, from, deliveryText),
+            }))
+            .sort((a, b) => b.score - a.score);
+          if (scored[0].score <= scored[1].score) prepTie = true;
+          else prepWinner = scored[0].it;
+        }
+        const stripped = !prepTie ? stripCompletedPrepClause(prepWinner.what) : null;
+        if (stripped && stripped !== prepWinner.what && !seen.has(prepWinner.ref)) {
+          seen.add(prepWinner.ref);
+          used = true;
+          out.push({ item: prepWinner, state: "detail", what: stripped, quote: quoteFromBatch, dueAt: "", deliveredFiles: [fileName], deliveryVerified: true });
+        }
+      }
+
+      if (used) alreadyConsumed.add(fileName.toLowerCase());
+    }
+  }
+  if (isGroupSource(from) && !points.some((ln) => HANDOFF_AFTER_REVISION_RE.test(ln))) {
+    const peerUploads = peerSentFiles(points).filter((pf) => !DRAFT_FILENAME_RE.test(pf.fileName));
+    if (peerUploads.length) {
+      const label = chatLabelOf(from);
+      const alreadyConsumed = new Set(out.flatMap((x) => (x.deliveredFiles ?? []).map((n) => n.toLowerCase())));
+      for (const pf of peerUploads) {
+        if (alreadyConsumed.has(pf.fileName.toLowerCase())) continue;
+        const stem = pf.fileName.replace(/\.[^.]+$/, "");
+        const allMatched = items.filter((it) => {
+          if (seen.has(it.ref) || it.kind !== "todo" || it.timeOnly) return false;
+          if (it.crossChat && !(label && groupTopicMatches(it.what, label))) return false;
+          if (deliverableMismatch(it.what, pf.fileName, "")) return false;
+          if (!sharesDivisionPart(it.what, stem) && !sharedClue(it.what, stem)) return false;
+          return ownerPreviouslySentFile(it, pf.fileName, before);
+        });
+        if (!allMatched.length) continue;
+
+        const doneCands = allMatched.filter(
+          (it) => !isFutureFixedScheduleBlockedFromDone({ what: it.what, dueAt: it.dueAt }, now, saidAt) && !isFutureCompoundPrep(it) && !deliveryMilestone(it.what),
+        );
+        const prepStripCands = allMatched.filter((it) => isFutureCompoundPrep(it));
+        let used = false;
+        if (doneCands.length) {
+          let winner = doneCands[0];
+          let tie = false;
+          if (doneCands.length > 1) {
+            const scored = doneCands
+              .map((it) => ({
+                it,
+                score: scoreTodoForFile(it.what, doneCands.filter((x) => x.ref !== it.ref).map((x) => x.what), pf.fileName, from, ""),
+              }))
+              .sort((a, b) => b.score - a.score);
+            if (scored[0].score <= scored[1].score) tie = true;
+            else winner = scored[0].it;
+          }
+          if (!tie && (!from || restAsked(from, winner.what, saidAt - TODO_WINDOW_MS, now))) {
+            seen.add(winner.ref);
+            used = true;
+            out.push({ item: winner, state: "done", quote: pf.line, dueAt: "", deliveredFiles: [pf.fileName], deliveryVerified: true });
+          }
+        }
+        if (prepStripCands.length) {
+          let prepWinner = prepStripCands[0];
+          let prepTie = false;
+          if (prepStripCands.length > 1) {
+            const scored = prepStripCands
+              .map((it) => ({
+                it,
+                score: scoreTodoForFile(it.what, prepStripCands.filter((x) => x.ref !== it.ref).map((x) => x.what), pf.fileName, from, ""),
+              }))
+              .sort((a, b) => b.score - a.score);
+            if (scored[0].score <= scored[1].score) prepTie = true;
+            else prepWinner = scored[0].it;
+          }
+          const stripped = !prepTie ? stripCompletedPrepClause(prepWinner.what) : null;
+          if (stripped && stripped !== prepWinner.what && !seen.has(prepWinner.ref)) {
+            seen.add(prepWinner.ref);
+            used = true;
+            out.push({ item: prepWinner, state: "detail", what: stripped, quote: pf.line, dueAt: "", deliveredFiles: [pf.fileName], deliveryVerified: true });
+          }
+        }
+        if (used) alreadyConsumed.add(pf.fileName.toLowerCase());
+      }
     }
   }
   for (let ackIdx = 0; ackIdx < points.length; ackIdx++) {
@@ -1118,7 +1320,7 @@ export function parseFollowups(
         }
       }
       const ownerBetween = filePos >= 0
-        ? priorWindow.slice(filePos + 1).filter((l) => l.trim().startsWith("我（主人自己）") && !/^我（主人自己）\s*发来文件[：:]/.test(l.trim()))
+        ? priorWindow.slice(filePos + 1).filter((l) => l.trim().startsWith("我（主人自己）") && !/^我（主人自己）[：:]?\s*发来文件[：:]/.test(l.trim()))
         : [];
       if (ownerBetween.some((l) => FILE_DELIVERY_DRAFT.test(l))) continue;
       const cands = items.filter(
@@ -1153,7 +1355,7 @@ export function parseFollowups(
     }
   }
   const ownerSelfLines = points.filter(
-    (p) => p.trim().startsWith("我（主人自己）") && !/^我（主人自己）\s*(?:发来文件|发了图片|转发了聊天记录)[：:]/.test(p.trim()),
+    (p) => p.trim().startsWith("我（主人自己）") && !/^我（主人自己）[：:]?\s*(?:发来文件|发了图片|转发了聊天记录)[：:]/.test(p.trim()),
   );
   if (ownerSelfLines.length) {
     for (const item of items) {
@@ -1162,12 +1364,15 @@ export function parseFollowups(
       const originalSq = sq(item.quote);
       const hitLine = ownerSelfLines.find((ln) => {
         const body = ln.trim().replace(/^我（主人自己）[：:]?\s*/, "").trim();
-        if (!body || NOT_YET.test(body)) return false;
+        if (!body || NOT_YET.test(stripUnrelatedNextEventClause(body))) return false;
         if (originalSq && (originalSq.includes(sq(body)) || sq(ln).includes(originalSq))) return false;
-        return sharesActionVerbDone(body, target);
+        return sharesActionVerbDone(body, target) || matchesEventCompletion(body, target, item.dueAt, now);
       });
       if (!hitLine) continue;
-      if (ambiguousDoneTarget(item, items, hitLine, points, from)) continue;
+      const donePool = items.filter(
+        (x) => x.ref === item.ref || x.kind !== "todo" || !isFutureFixedScheduleBlockedFromDone({ what: x.what, dueAt: x.dueAt }, now, saidAt),
+      );
+      if (ambiguousDoneTarget(item, donePool, hitLine, points, from)) continue;
       if (from && !restAsked(from, item.what, saidAt - TODO_WINDOW_MS, now)) continue;
       seen.add(item.ref);
       out.push({ item, state: "done", quote: hitLine.trim(), dueAt: "" });
@@ -1254,7 +1459,7 @@ export function applyFollowups(list: readonly Followup[], from: string): string[
     const it = f.item;
     if (it.kind === "todo") {
       const live = todoById(Number(it.id));
-      if (!live || live.state !== "open" || live.what !== it.what || live.dueAt !== (it.dueAt ?? "") || reopenedByOwner(live.id)) continue;
+      if (!live || live.state !== "open" || live.what !== it.what || live.dueAt !== (it.dueAt ?? "") || reopenedSuppressesEvidence(live, f.evidenceAt ?? Date.now())) continue;
     }
     if (f.state === "time") {
       if (it.kind === "todo" && setTodoTimeFromCard(Number(it.id), f.dueAt, `${from}更新时间：「${q}」`, it.dueAt, f.evidenceAt)) {
@@ -1288,9 +1493,12 @@ export function applyFollowups(list: readonly Followup[], from: string): string[
     }
     const how = f.state === "done" ? "办完了" : f.state === "taken" ? "别人接了" : "取消了";
     const handoffFile = f.state === "done" && f.deliveryVerified && f.deliveredFiles?.length ? f.deliveredFiles[0] : "";
+    const relayedPeer = handoffFile ? peerSentFiles([f.quote])[0] : undefined;
     const why = handoffFile && isReceivedLine(f.quote)
       ? `你在${chatPlace(from)}发了「${handoffFile}」，对方确认收到并接手后续环节：「${q}」`
-      : `${from}里看着${how}：「${q}」`;
+      : relayedPeer
+        ? `${chatPlace(from)}里「${relayedPeer.sender}」已上传你发出的「${handoffFile}」`
+        : `${from}里看着${how}：「${q}」`;
     if (it.kind === "todo") {
       const id = Number(it.id);
       logProof(`todo:${id}`, {
@@ -1306,7 +1514,9 @@ export function applyFollowups(list: readonly Followup[], from: string): string[
         what: it.what,
         why: handoffFile && isReceivedLine(f.quote)
           ? `已发「${handoffFile}」且对方确认收到并接手后续`
-          : f.state === "taken" ? `${chatPlace(from)}里有人接了「${q}」` : `${chatPlace(from)}里说「${q}」`,
+          : relayedPeer
+            ? `${chatPlace(from)}已由${relayedPeer.sender}上传「${handoffFile}」`
+            : f.state === "taken" ? `${chatPlace(from)}里有人接了「${q}」` : `${chatPlace(from)}里说「${q}」`,
       });
       lines.push(`待办「${it.what}」${how}`);
     }
@@ -1334,7 +1544,7 @@ export function applyFollowups(list: readonly Followup[], from: string): string[
 export function reconcileDelivery(id: number, now = Date.now()) {
   if (privacyOn()) return;
   const task = todoById(id);
-  if (!task || task.state !== "open" || !deliveryMilestone(task.what) || reopenedByOwner(id)) return;
+  if (!task || task.state !== "open" || !deliveryMilestone(task.what) || reopenedSuppressesEvidence(task, now)) return;
   const after = Math.max(Date.parse(task.createdAt), lastManualDecisionAt(task.originNote), now - TODO_WINDOW_MS);
   if (!Number.isFinite(after)) return;
   const candidates: { from: string; proof: Followup }[] = [];

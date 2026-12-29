@@ -1,11 +1,12 @@
 import { insufficientSessionEvidence } from "./resultReceipt";
 import { auxiliaryStepCannotDischargeCore } from "./taskEvidence";
 import { checkTurnRolloverFromChat } from "./turnRollover";
+import { TURN_OBLIGATION_RE, detectLivePresentationCompletion } from "./presentationEvidence";
 import { effectiveOriginMs } from "./attended";
 import type { JudgeChat } from "../judge/JudgeChat";
 import { sharesWords } from "../judge/listenJudge";
 import { appMdHm, appParts } from "../timezone";
-import { closeTodo, openTodos, reopenedByOwner } from "../todos";
+import { closeTodo, openTodos, reopenedByOwner, reopenedSuppressesEvidence } from "../todos";
 import { timetable } from "../schedule/store";
 import type { TimetableEntry } from "../schedule/logic";
 import { cleanCourseName } from "../observed/materials";
@@ -127,10 +128,39 @@ export async function closeFromRecording(from: number, lines: readonly string[],
         (await import("../ws/todoHandlers")).broadcastTodos();
       }
     }
+    const presentationCandidates = openTodos(-1).filter((t) => {
+      if (!t.dueAt || t.origin === "residue" || !TURN_OBLIGATION_RE.test(t.what)) return false;
+      const dueMs = Date.parse(t.dueAt);
+      if (!Number.isFinite(dueMs)) return false;
+      return from >= dueMs + 25 * 60_000 && from <= dueMs + 5 * 3600_000 && !reopenedSuppressesEvidence(t, from);
+    });
+    if (presentationCandidates.length) {
+      const currentSeg: Segment = {
+        id: `phone-mic:${from}`,
+        at: from,
+        endAt: from,
+        channel: "recording",
+        label: "随身麦克风",
+        doing,
+        gist: lines.join(" / "),
+        people: [],
+        ref: `phone-mic:${from}`,
+      };
+      for (const t of presentationCandidates) {
+        const dueMs = Date.parse(t.dueAt);
+        const segs = [...listSegments(dueMs - 48 * 3600_000, from + 1), currentSeg];
+        const proof = detectLivePresentationCompletion(t, segs, from, entries);
+        if (!proof) continue;
+        logProof(`todo:${t.id}`, { step: "结了", at: from, kind: "课表到场", line: proof.reason, ref: "随身听·现场汇报" });
+        closeTodo(t.id, "done", proof.reason);
+        emitAutoClosedBubble(t.what, proof.reason);
+        (await import("../ws/todoHandlers")).broadcastTodos();
+      }
+    }
   } catch {  }
   const text = [doing, ...lines].join("\n");
   const candidates = openTodos(-1).filter(t => (effectiveOriginMs(t) ?? Date.parse(t.createdAt)) < from && t.origin !== "residue" &&
-    !reopenedByOwner(t.id) && !t.closedWhy.startsWith("主人恢复了") && sharesWords(t.what, text));
+    !reopenedSuppressesEvidence(t, from) && sharesWords(t.what, text));
   if (!candidates.length) return;
   const previous = listSegments(from - INTERVAL, from).filter(s => s.endAt < from && (s.channel === "chat" || s.channel === "notify" || s.channel === "phone" || s.id.startsWith("phone-mic:")));
   for (const t of candidates) {
@@ -141,7 +171,7 @@ export async function closeFromRecording(from: number, lines: readonly string[],
     if (privacyOn()) return;
     if (!why) continue;
     const current = openTodos(-1).find(x => x.id === t.id);
-    if (!current || reopenedByOwner(t.id) || current.what !== t.what || current.dueAt !== t.dueAt || current.closedWhy !== t.closedWhy) continue;
+    if (!current || reopenedSuppressesEvidence(current, from) || current.what !== t.what || current.dueAt !== t.dueAt || current.closedWhy !== t.closedWhy) continue;
     logProof(`todo:${t.id}`, { step: "结了", at: Date.now(), kind: "原话", line: why, ref: "随身录音" });
     closeTodo(t.id, "done", why);
     emitAutoClosedBubble(t.what, why);

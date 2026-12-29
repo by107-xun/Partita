@@ -5,7 +5,7 @@ import { test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ambiguousDoneTarget, chatPlace, closedBubbleText, followupPrompt, matchesEventCompletion, parseFollowups, sharesConcreteTopic, specificCancelTokensOf, validCancelQuote, validCrossChatDone, validGroupDoneQuote, type FollowItem } from "./chatFollowup";
+import { ambiguousDoneTarget, chatPlace, closedBubbleText, followupPrompt, matchesEventCompletion, parseFollowups, sharesConcreteTopic, specificCancelTokensOf, stripCompletedPrepClause, stripUnrelatedNextEventClause, validCancelQuote, validCrossChatDone, validGroupDoneQuote, type FollowItem } from "./chatFollowup";
 import { closeObservedForTest, initObserved, recentChatLines, recordObserved } from "../observed/store";
 
 const ITEMS: FollowItem[] = [
@@ -1346,4 +1346,234 @@ test("🧩 小组分工交付交接闭环：发完 Part3 初稿 + 负责整合�
   );
   assert.equal(resAccepted.length, 1);
   assert.equal(resAccepted[0].state, "detail");
+});
+
+test("📤 跨批/跨同课群发 PPT + 交付说明：自动结项纯制作待办，剥离远期复合汇报待办的已完成 PPT 半截，不误伤别课与未来上台义务", () => {
+  const NOW = Date.parse("2026-12-29T18:00:30+08:00");
+  const SAID = Date.parse("2026-12-29T18:00:18+08:00");
+  const items: FollowItem[] = [
+    {
+      ref: 1,
+      kind: "todo",
+      id: 901,
+      what: "星图技术评估1班小组：完成第一部分PPT并发送群里",
+      quote: "我（主人自己）：我抽了第一部分",
+      hasDue: false,
+      crossChat: true,
+    },
+    {
+      ref: 2,
+      kind: "todo",
+      id: 902,
+      what: "星图技术评估 1 班汇报：基于新模板完成 PPT 第 1-3 部分及封面制作",
+      quote: "下周汇报",
+      hasDue: true,
+      dueAt: "2026-12-31T05:30:00.000Z",
+      crossChat: true,
+    },
+    {
+      ref: 3,
+      kind: "todo",
+      id: 903,
+      what: "12.29星图体制与政策18组汇报：本人负责第二章上台，PPT补组员信息",
+      quote: "补组员信息",
+      hasDue: true,
+      dueAt: "2026-12-29T10:30:00.000Z",
+      crossChat: true,
+    },
+  ];
+
+  const batchCross = [
+    "我（主人自己）：发来文件：第一部分_封面分工及1-3部分_测试.pptx（已读取，内容：=== 第 1 页 ===）",
+    "我（主人自己）：我发了我的第一部分，一共13页，包括封面页、分工页，还有1-3部分，大家看看",
+  ];
+  const rCross = parseFollowups('{"followups":[]}', batchCross, items, SAID, NOW, "微信群「星图技术评估PPT」");
+  assert.equal(rCross.find((x) => x.item.ref === 1)?.state, "done", "纯第一部分 PPT 制作待办应跨同课兄弟群自动结项");
+  const detail2 = rCross.find((x) => x.item.ref === 2);
+  assert.equal(detail2?.state, "detail", "远期 12/31 汇报复合待办应保留汇报节点、剥离已完成 PPT 筹备");
+  assert.equal(detail2?.what, "星图技术评估 1 班汇报（PPT 已提交）");
+  assert.equal(rCross.find((x) => x.item.ref === 3), undefined, "绝不误伤别课待办");
+
+  const sameChatItems = items.map((x) => ({ ...x, crossChat: x.ref === 3 }));
+  const rSplit = parseFollowups(
+    '{"followups":[]}',
+    ["我（主人自己）：发来文件：第一部分_封面分工及1-3部分_测试.pptx（已读取，内容：...）"],
+    sameChatItems,
+    SAID,
+    NOW,
+    "微信群「星图技术评估1班小组」",
+    ["我（主人自己）：我的第一部分发在群里啦，一共 13 页，包含封面页、分工目录页，以及 1–3 部分，麻烦大家看一下"],
+  );
+  assert.equal(rSplit.find((x) => x.item.ref === 1)?.state, "done", "跨轮询相邻批次的文本+文件应配对结项");
+  assert.equal(rSplit.find((x) => x.item.ref === 2)?.state, "detail");
+
+  const rNotYet = parseFollowups(
+    '{"followups":[]}',
+    ["我（主人自己）：没事，我的第一部分刚刚已经做完了，马上发群里"],
+    sameChatItems,
+    SAID,
+    NOW,
+    "微信群「星图技术评估1班小组」",
+  );
+  assert.equal(rNotYet.length, 0, "尚未发出文件前绝不提前结项");
+  assert.equal(stripCompletedPrepClause("12.29星图体制与政策18组汇报：本人负责第二章上台，PPT补组员信息"), null);
+  assert.equal(stripCompletedPrepClause("星图技术评估 1 班汇报：基于新模板完成 PPT 第 1-3 部分及封面制作"), "星图技术评估 1 班汇报（PPT 已提交）");
+});
+
+test("📤 群聊静默裸传分工 PPT 与队友代传本人成品 PPT：精准匹配区间号，不误伤草稿、无关群文件或其他分块", () => {
+  const NOW = Date.parse("2026-12-29T19:50:30+08:00");
+  const SAID = Date.parse("2026-12-29T19:50:00+08:00");
+  const items: FollowItem[] = [
+    {
+      ref: 1,
+      kind: "todo",
+      id: 921,
+      what: "星图技术评估 1 班汇报：基于新模板完成 PPT 第 1-3 部分及封面制作",
+      quote: "下周汇报",
+      hasDue: true,
+      dueAt: "2026-12-31T05:30:00.000Z",
+      crossChat: true,
+    },
+    {
+      ref: 2,
+      kind: "todo",
+      id: 922,
+      what: "完成星图技术评估 PPT 第 7-9 部分制作并上传群内",
+      quote: "@所有人 大家别忘了 PPT",
+      hasDue: false,
+      originNote: "微信原话（微信群「星图技术评估PPT」，2026/12/29 15:03）：@所有人 大家别忘了 PPT\n又提到：微信原话（微信·队友乙，2026/12/29 17:56）：我（主人自己）发来文件：第三部分_7-9部分_队友乙.pptx",
+    },
+    {
+      ref: 3,
+      kind: "todo",
+      id: 923,
+      what: "12.29公共政策18组汇报：本人负责第二章上台",
+      quote: "第二章上台",
+      hasDue: true,
+      dueAt: "2026-12-29T10:30:00.000Z",
+      crossChat: true,
+    },
+  ];
+
+  // 1) Silent bare group PPT upload (no accompanying text message) -> strips prep clause on #921 only
+  const silentBare = parseFollowups(
+    '{"followups":[]}',
+    ["我（主人自己） 发来文件：第一部分_封面分工及1-3部分_林小橙.pptx"],
+    items,
+    SAID,
+    NOW,
+    "微信群「星图技术评估PPT」",
+  );
+  assert.equal(silentBare.length, 1);
+  assert.equal(silentBare[0].item.ref, 1);
+  assert.equal(silentBare[0].state, "detail");
+  assert.equal(silentBare[0].what, "星图技术评估 1 班汇报（PPT 已提交）");
+
+  // 2) Draft filename in silent bare upload must NOT close/strip
+  const silentDraft = parseFollowups(
+    '{"followups":[]}',
+    ["我（主人自己） 发来文件：第一部分_1-3部分_草稿.pptx"],
+    items,
+    SAID,
+    NOW,
+    "微信群「星图技术评估PPT」",
+  );
+  assert.equal(silentDraft.length, 0, "草稿裸传绝不自动结项");
+
+  // 3) Relayed group upload: teammate uploads exact file owner previously sent -> closes #922 only, never collides with #921 (part 1-3 vs 第三部分_7-9部分)
+  const relayed = parseFollowups(
+    '{"followups":[]}',
+    ["队友乙 发来文件：第三部分_7-9部分_队友乙.pptx"],
+    items,
+    SAID,
+    NOW,
+    "微信群「星图技术评估PPT」",
+  );
+  assert.equal(relayed.length, 1);
+  assert.equal(relayed[0].item.ref, 2);
+  assert.equal(relayed[0].state, "done");
+  assert.equal(relayed[0].deliveryVerified, true);
+  assert.deepEqual(relayed[0].deliveredFiles, ["第三部分_7-9部分_队友乙.pptx"]);
+
+  // 4) Peer uploading their own file that owner never sent must NOT close owner's todo
+  const unrelatedPeerFile = parseFollowups(
+    '{"followups":[]}',
+    ["队友丙 发来文件：第三部分_7-9部分_队友丙自制.pptx"],
+    items,
+    SAID,
+    NOW,
+    "微信群「星图技术评估PPT」",
+  );
+  assert.equal(unrelatedPeerFile.length, 0, "队友上传的并非主人发出过的同名成品，不得误销");
+});
+
+test("🎤 上台汇报/答辩口语结项与末尾对比未来日程从句剥离：同群/跨聊精准结项，绝不误销下场未来汇报", () => {
+  const NOW = Date.parse("2026-12-29T19:58:00+08:00");
+  const SAID = Date.parse("2026-12-29T19:57:00+08:00");
+  const todayPres: FollowItem = {
+    ref: 1,
+    kind: "todo",
+    id: 931,
+    what: "12.29公共政策18组汇报：本人负责第二章上台，PPT补组员信息",
+    quote: "汇报日期应该是12.29",
+    hasDue: true,
+    dueAt: "2026-12-29T10:30:00.000Z",
+  };
+  const futurePres: FollowItem = {
+    ref: 2,
+    kind: "todo",
+    id: 932,
+    what: "星图技术评估 1 班汇报（PPT 已提交）",
+    quote: "周四汇报",
+    hasDue: true,
+    dueAt: "2026-12-31T05:30:00.000Z",
+  };
+
+  assert.equal(
+    stripUnrelatedNextEventClause("哈哈谢谢，终于把政策汇报熬过去了，下周就剩咱们周四那场了"),
+    "哈哈谢谢，终于把政策汇报熬过去了",
+  );
+  assert.equal(
+    stripUnrelatedNextEventClause("我还没讲完，明天再汇报"),
+    "我还没讲完，明天再汇报",
+  );
+
+  // Same-chat deterministic close
+  const sameChat = parseFollowups(
+    '{"followups":[]}',
+    ["队友甲：太稳了，刚刚第二章讲得真顺", "我（主人自己）：呼，总算讲完了，紧张死我了"],
+    [todayPres, futurePres],
+    SAID,
+    NOW,
+    "微信群「公共政策18小组」",
+  );
+  assert.equal(sameChat.length, 1);
+  assert.equal(sameChat[0].item.id, 931);
+  assert.equal(sameChat[0].state, "done");
+
+  // Cross-chat contrast clause ("...熬过去了，下周就剩咱们周四那场了") -> closes today's ONLY, never Thursday's
+  const crossItems: FollowItem[] = [{ ...todayPres, crossChat: true }, futurePres];
+  const contrastLine = "我（主人自己）：哈哈谢谢，终于把政策汇报熬过去了，下周就剩咱们周四那场了";
+  const crossRes = parseFollowups(
+    JSON.stringify({ followups: [{ ref: 1, state: "done", quote: contrastLine }] }),
+    ["队友乙：恭喜讲完了！", contrastLine],
+    crossItems,
+    SAID,
+    NOW,
+    "微信·队友乙",
+  );
+  assert.equal(crossRes.length, 1);
+  assert.equal(crossRes[0].item.id, 931);
+  assert.equal(crossRes[0].state, "done");
+
+  // Guardrails: not-yet & future dueAt must NOT close
+  assert.equal(
+    parseFollowups('{"followups":[]}', ["我（主人自己）：我还没讲完，明天再汇报"], [todayPres], SAID, NOW, "微信群「公共政策18小组」").length,
+    0,
+  );
+  assert.equal(
+    parseFollowups('{"followups":[]}', ["我（主人自己）：总算讲完了"], [futurePres], SAID, NOW, "微信群「星图技术评估PPT」").length,
+    0,
+    "未来日程绝不能被「讲完了」提前销账",
+  );
 });

@@ -251,6 +251,28 @@ export function extractNumberedDivisionSlots(text: string): Set<string> {
   return out;
 }
 
+export function extractPrimaryDivisionSlots(text: string): Set<string> {
+  const s = String(text || "");
+  if (!s) return new Set<string>();
+  const rangeSlots = new Set<string>();
+  for (const m of s.matchAll(/(?:第\s*)?([1-9])\s*[-–~～至到]\s*([1-9])\s*(?:部分|板块|模块|块|环节)/g)) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    if (a >= 1 && b > a && b - a <= 5) {
+      for (let k = a; k <= b; k++) rangeSlots.add(`part:${k}`);
+    }
+  }
+  for (const m of s.matchAll(/(?:第\s*|负责\s*)?([1-9](?:\s*[、,，和及与]\s*[1-9]){1,4})\s*(?:部分|板块|模块|块|环节)/g)) {
+    for (const d of m[1].matchAll(/[1-9]/g)) rangeSlots.add(`part:${d[0]}`);
+  }
+  if (rangeSlots.size > 0) {
+    // Keep explicit additive joins like "第1部分和7-9部分", drop outer chunk prefixes like "第三部分_7-9部分"
+    const additiveJoin = /第\s*[1-9一二三四五六七八九①-⑨]\s*(?:部分|板块|模块|块|环节)\s*[和及与、,，]\s*(?:第\s*)?[1-9]\s*[-–~～至到]\s*[1-9]/.test(s);
+    if (!additiveJoin) return rangeSlots;
+  }
+  return extractNumberedDivisionSlots(s);
+}
+
 export function extractRoleDivisionSlots(text: string): Set<string> {
   const out = new Set<string>();
   const s = String(text || "");

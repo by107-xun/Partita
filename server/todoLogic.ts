@@ -487,9 +487,9 @@ export function isUnclaimedDivisionPlaceholderTodo(what: string): boolean {
   return false;
 }
 
-const FIXED_TIME_EVENT_RE = /(?:考试|测验|小测|笔试|机考|口试|监考|答辩|面试|讲座|听报告|值(?:早|中|晚|夜)?班|坐班|上(?:早|中|晚|夜|全|半)?班|上课|开会|例会|组会|就诊|看病|复诊|体检|接种|航班|高铁|火车|动车|登机|乘车|演出|音乐会|看电影|见面|碰头|聚餐|约会)/;
+const FIXED_TIME_EVENT_RE = /(?:考试|测验|小测|笔试|机考|口试|监考|巡考|汇报|答辩|演讲|上台|展示|宣讲|路演|试讲|开题|面试|讲座|听报告|值(?:早|中|晚|夜)?班|坐班|上(?:早|中|晚|夜|全|半)?班|上课|开会|例会|组会|就诊|看病|复诊|体检|接种|航班|高铁|火车|动车|登机|乘车|演出|音乐会|看电影|见面|碰头|聚餐|约会)/;
 const PRE_EVENT_DELIVERABLE_RE = /(?:提交|上交|交(?:上去|给|完|一下)?|发送?|发给|转发|报名|预约|买票|购票|抢票|订票|订座|打印|制作|撰写|起草|写完?|做(?:完|好)?(?:PPT|ppt|报告|论文|材料|文档|表|作业|题)|复习|预习|准备(?:材料|文档|PPT|讲稿|简历|题目)|寄|取|领|核对|汇总|整理|修改|改稿)/i;
-const ASSUMED_OR_PERIOD_END_RE = /(?:(?:默认|以为|觉得|猜|估计|算|应该|大概|可能|如果|要是|假如|本来|原本|打算|准备|计划)[^，,。！？!?\n]{0,18}(?:结束了|完了|搞定了|完成了))|(?:(?:那周|这周|下周|这星期|下星期|学期|寒假|暑假|这个月|这学期|那学期|那天|那阵|考试周)就?结束了)/;
+const ASSUMED_OR_PERIOD_END_RE = /(?:(?:默认|以为|觉得|猜|估计|(?<!总)算|应该|大概|可能|如果|要是|假如|本来|原本|打算|准备|计划)[^，,。！？!?\n]{0,18}(?:结束了|完了|搞定了|完成了))|(?:(?:那周|这周|下周|这星期|下星期|学期|寒假|暑假|这个月|这学期|那学期|那天|那阵|考试周)就?结束了)/;
 
 /**
  * 未来定点日程（考试/监考/开会/上课/答辩/面试/出行/值班/就诊等非前置交付类事项）：
@@ -505,7 +505,8 @@ export function isFutureFixedScheduleBlockedFromDone(
   if (!Number.isFinite(dueMs)) return false;
   const w = String(todo.what || "").trim();
   if (!w) return false;
-  if (!FIXED_TIME_EVENT_RE.test(w) || PRE_EVENT_DELIVERABLE_RE.test(w)) return false;
+  const strippedDonePrep = w.replace(/[（(][^）)]{0,12}已提交[）)]/g, "");
+  if (!FIXED_TIME_EVENT_RE.test(w) || PRE_EVENT_DELIVERABLE_RE.test(strippedDonePrep)) return false;
   if (nowMs < dueMs - 15 * 60_000) return true;
   if (evidenceAtMs && Number.isFinite(evidenceAtMs) && evidenceAtMs > 0 && evidenceAtMs < dueMs - 2 * 3_600_000) {
     return true;

@@ -4,35 +4,30 @@ import { dataPath } from "../paths";
 import { privacyOn } from "../privacy";
 import { timetable } from "../schedule/store";
 import type { TimetableEntry } from "../schedule/logic";
-import { editTodo, openTodos, todoById, type TodoRow } from "../todos";
+import { closeTodo, editTodo, openTodos, reopenedSuppressesEvidence, todoById, type TodoRow } from "../todos";
 import { logProof } from "../tickets/proofs";
 import { appAtDayKey, appDayKey, appHm, appMdHm, appParts } from "../timezone";
 import { holidayOf } from "./cnHolidays";
 import { syncWatchWithTodo } from "./watch";
+import { listSegments } from "../observed/segments";
+import {
+  TURN_OBLIGATION_RE,
+  detectLivePresentationCompletion,
+  extractTurnProgress,
+  extractTurnSlot,
+  matchPresentationTimetable,
+  parseZhOrNum,
+  type TurnProgressCue,
+  type TurnSlot,
+} from "./presentationEvidence";
+import { emitAutoClosedBubble, matchesEventCompletion } from "./chatFollowup";
+
+export { extractTurnProgress, extractTurnSlot, parseZhOrNum, type TurnProgressCue, type TurnSlot };
 
 const DAY_MS = 86_400_000;
 const MIN_MS = 60_000;
 const POST_SESSION_GRACE_MS = 150 * MIN_MS;
 const POST_SESSION_MAX_PAST_MS = 36 * 3600_000;
-
-const TURN_OBLIGATION_RE = /汇报|答辩|展示|演讲|上台|宣讲|路演|试讲|说课|开题|评审|轮流/;
-const TURN_SLOT_RE = /(?:第\s*)?([0-9]{1,3}|[一二两三四五六七八九十百]{1,4})\s*(组|号|位|批|轮)/g;
-const REACHED_PROGRESS_RE = /(?:今天|今日|本节|这次|目前|现在|刚才|最后)?(?:只|仅|才)?(?:讲|汇报|答辩|展|展示|排|轮|进行)?到\s*(?:第\s*)?([0-9]{1,3}|[一二两三四五六七八九十百]{1,4})\s*(组|号|位|批)/;
-const NEXT_START_RE = /(?:下周|下次|下节)(?:从|开始)?\s*(?:第\s*)?([0-9]{1,3}|[一二两三四五六七八九十百]{1,4})\s*(组|号|位|批)/;
-const EXPLICIT_DEFER_RE = /(?:这周|本周|今天|今日|本节|这次)(?:应该|可能|大概率)?(?:轮不到|没轮到|还没轮到|未轮到|排不到)|(?:下周|下次|下节)(?:再|继续)?(?:汇报|讲|答辩|展示)/;
-
-export interface TurnSlot {
-  slot: number;
-  unit: string;
-  label: string;
-}
-
-export interface TurnProgressCue {
-  reached?: number;
-  unit?: string;
-  deferred: boolean;
-  quote: string;
-}
 
 export interface RolloverRecord {
   todoId: number;
@@ -98,117 +93,7 @@ function saveStore(): void {
   }
 }
 
-const ZH_DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
-
-export function parseZhOrNum(raw: string): number | null {
-  const s = raw.trim();
-  if (!s) return null;
-  if (/^\d{1,3}$/.test(s)) {
-    const n = Number(s);
-    return n >= 1 && n <= 200 ? n : null;
-  }
-  if (/^[一二两三四五六七八九十百]+$/.test(s)) {
-    let total = 0;
-    let cur = 0;
-    for (const ch of s) {
-      if (ch === "百") {
-        total += (cur || 1) * 100;
-        cur = 0;
-      } else if (ch === "十") {
-        total += (cur || 1) * 10;
-        cur = 0;
-      } else {
-        const d = ZH_DIGIT[ch];
-        if (d === undefined) return null;
-        cur = d;
-      }
-    }
-    total += cur;
-    return total >= 1 && total <= 200 ? total : null;
-  }
-  return null;
-}
-
-export function extractTurnSlot(what: string): TurnSlot | null {
-  if (!TURN_OBLIGATION_RE.test(what)) return null;
-  const cleaned = what
-    .replace(/\d{1,2}\s*月\s*\d{1,2}\s*[日号]/g, " ")
-    .replace(/\d{1,2}\.\d{1,2}/g, " ")
-    .replace(/\d{1,2}\s*[:：]\s*\d{2}/g, " ")
-    .replace(/[A-Za-z]\d{2,4}/g, " ");
-  TURN_SLOT_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = TURN_SLOT_RE.exec(cleaned)) !== null) {
-    const unit = m[2];
-    if (unit === "轮") continue;
-    const slot = parseZhOrNum(m[1]);
-    if (slot === null) continue;
-    const tail = cleaned.slice(m.index + m[0].length, m.index + m[0].length + 3);
-    if (unit === "号" && /^(?:楼|厅|室|教室|座位|考场|门)/.test(tail)) continue;
-    return { slot, unit, label: `第${slot}${unit}` };
-  }
-  return null;
-}
-
-export function extractTurnProgress(lines: readonly string[]): TurnProgressCue | null {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const raw = lines[i].trim();
-    if (!raw) continue;
-    const body = raw.replace(/^[^：:\n]{1,20}[：:]\s*/, "").trim();
-    const mReached = REACHED_PROGRESS_RE.exec(body);
-    if (mReached) {
-      const n = parseZhOrNum(mReached[1]);
-      if (n !== null) return { reached: n, unit: mReached[2], deferred: true, quote: body.slice(0, 80) };
-    }
-    const mNext = NEXT_START_RE.exec(body);
-    if (mNext) {
-      const n = parseZhOrNum(mNext[1]);
-      if (n !== null && n > 1) return { reached: n - 1, unit: mNext[2], deferred: true, quote: body.slice(0, 80) };
-    }
-    if (EXPLICIT_DEFER_RE.test(body)) {
-      return { deferred: true, quote: body.slice(0, 80) };
-    }
-  }
-  return null;
-}
-
-function normCourse(s: string): string {
-  return s.replace(/[\s·・\-—_()（）【】\[\]「」"'，,。、:：]/g, "").toLowerCase();
-}
-
-function matchTimetableEntry(what: string, originNote: string, currentDueMs: number, entries: readonly TimetableEntry[]): TimetableEntry | null {
-  if (!entries.length) return null;
-  const hay = normCourse(`${what} ${originNote}`);
-  let best: { e: TimetableEntry; score: number } | null = null;
-  const curParts = Number.isFinite(currentDueMs) ? appParts(currentDueMs) : null;
-  const curWeekday = curParts ? (curParts.weekday === 0 ? 7 : curParts.weekday) : 0;
-  const curMin = curParts ? curParts.hour * 60 + curParts.minute : -1;
-
-  for (const e of entries) {
-    const cn = normCourse(e.course);
-    if (cn.length < 2) continue;
-    let score = 0;
-    if (hay.includes(cn)) {
-      score += 10 + cn.length;
-    } else {
-      let overlapChars = 0;
-      for (let i = 0; i <= cn.length - 2; i++) {
-        if (hay.includes(cn.slice(i, i + 2))) overlapChars++;
-      }
-      if (overlapChars >= 2) score += 4 + overlapChars;
-    }
-    if (curWeekday && e.weekday === curWeekday) score += 3;
-    if (curMin >= 0 && e.start) {
-      const [sh, sm] = e.start.split(":").map(Number);
-      if (Number.isFinite(sh) && Number.isFinite(sm)) {
-        const diff = Math.abs(sh * 60 + sm - curMin);
-        if (diff <= 45) score += 3;
-      }
-    }
-    if (score >= 7 && (!best || score > best.score)) best = { e, score };
-  }
-  return best?.e ?? null;
-}
+const matchTimetableEntry = matchPresentationTimetable;
 
 export function computeNextTurnDueAt(
   what: string,
@@ -294,6 +179,10 @@ export function evaluateTurnRollover(
     }
   }
 
+  if (ctxLines.some((ln) => matchesEventCompletion(ln, todo.what, todo.dueAt, now))) {
+    return null;
+  }
+
   if (slot && now >= dueMs + POST_SESSION_GRACE_MS && now <= dueMs + POST_SESSION_MAX_PAST_MS) {
     const next = computeNextTurnDueAt(todo.what, todo.originNote ?? "", todo.dueAt, entries, now);
     return {
@@ -352,8 +241,36 @@ export function runTurnRolloverSweep(
   const st = loadStore();
   const rolled: RolloverRecord[] = [];
   for (const t of openTodos(120)) {
-    if (!t.dueAt) continue;
-    const ctx = extraLinesByTodo?.get(t.id) ?? [];
+    if (!t.dueAt || !TURN_OBLIGATION_RE.test(t.what)) continue;
+    const dueMs = Date.parse(t.dueAt);
+    if (!Number.isFinite(dueMs)) continue;
+    let sessionSegs: ReturnType<typeof listSegments> = [];
+    if (now >= dueMs + 25 * MIN_MS && now <= dueMs + POST_SESSION_MAX_PAST_MS) {
+      try {
+        sessionSegs = listSegments(dueMs - 48 * 3600_000, now);
+      } catch {
+        sessionSegs = [];
+      }
+      const liveProof = detectLivePresentationCompletion(t, sessionSegs, now, entries);
+      if (liveProof) {
+        if (!reopenedSuppressesEvidence(t, liveProof.lastAt)) {
+          logProof(`todo:${t.id}`, {
+            step: "结了",
+            at: liveProof.lastAt,
+            kind: "课表到场",
+            line: liveProof.reason,
+            ref: "随身听·现场汇报",
+          });
+          closeTodo(t.id, "done", liveProof.reason);
+          emitAutoClosedBubble(t.what, liveProof.reason);
+        }
+        continue;
+      }
+    }
+    const segCtx = sessionSegs
+      .filter((s) => (s.channel === "recording" || s.id.startsWith("phone-mic:")) && s.at >= dueMs - 15 * MIN_MS && s.at <= now)
+      .flatMap((s) => s.gist.split(/\s+\/\s+|\r?\n/).map((x) => x.trim()).filter(Boolean));
+    const ctx = [...segCtx, ...(extraLinesByTodo?.get(t.id) ?? [])];
     const decision = evaluateTurnRollover(t, ctx, entries, now, st.lastRolledDue[String(t.id)]);
     if (!decision?.shouldRoll) continue;
     const rec = applyTurnRollover(t.id, decision.nextDueAt, decision.via, decision.reason, now);

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { dropSentDone, noteSentFiles, ownSentFiles, resetSentDoneForTest, sentDoneBrief, sentDoneFor, sentFor } from "./sentDone";
+import { deliverableMismatch, dropSentDone, noteSentFiles, ownSentFiles, resetSentDoneForTest, sentDoneBrief, sentDoneFor, sentFor } from "./sentDone";
 import { _setProofFile, proofsFor } from "../tickets/proofs";
 
 test("📤 这批里他自己发出去的文件：只认他的「发来文件」，带正文的也认；别人发的不算", () => {
@@ -115,6 +115,61 @@ test("📤 同聊天多条相关待办：一份文件只匹配最对得上的交
 
     const brief = sentDoneBrief(todos[0].what, sentDoneFor(201)!);
     assert.match(brief, /必须直接点出这条待办的具体事项名/);
+  } finally {
+    _setProofFile(null);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+
+test("📤 防跨课串账与历史已读取文件行解析：兼容冒号/（已读取…）尾注，不凭「卫生/PPT」串挂到别课，不把无关 .docx 挂到 PPT 待办", () => {
+  assert.deepEqual(
+    ownSentFiles([
+      "我（主人自己）：发来文件：第一部分_封面分工及1-3部分_测试.pptx（已读取，内容：=== 第 1 页 ===）",
+    ]),
+    ["第一部分_封面分工及1-3部分_测试.pptx"],
+  );
+
+  resetSentDoneForTest();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sl-sent-course-"));
+  _setProofFile(path.join(dir, "proofs.jsonl"));
+  try {
+    const at = Date.parse("2026-12-29T18:00:00+08:00");
+    const todos = [
+      { id: 301, what: "12.29卫生法规政策18组汇报：本人负责第二章上台，PPT补组员信息" },
+      { id: 302, what: "卫生评估方法1班小组：完成第一部分PPT并发送群里" },
+      { id: 303, what: "卫生评估方法 1 班汇报：基于新模板完成 PPT 第 1-3 部分及封面制作" },
+    ];
+    assert.equal(
+      noteSentFiles(
+        ["我（主人自己）：发来文件：星图价格管理_速通学习手册.docx（已读取，内容：...）"],
+        "微信群「闲聊群」",
+        todos,
+        at,
+        { crossChat: true },
+      ),
+      0,
+    );
+    assert.equal(sentDoneFor(303), undefined);
+
+    assert.equal(
+      sentFor(todos[0].what, "微信群「卫生评估方法PPT」", ["第一部分_封面分工及1-3部分_测试.pptx"], { crossChat: true }),
+      "",
+      "不能仅凭泛词「卫生」+「PPT」把评估课文件串到政策课",
+    );
+    assert.equal(
+      sentFor(todos[1].what, "微信群「卫生评估方法PPT」", ["第一部分_封面分工及1-3部分_测试.pptx"], { crossChat: true }),
+      "第一部分_封面分工及1-3部分_测试.pptx",
+    );
+    assert.equal(
+      deliverableMismatch("卫生评估方法 1 班汇报：基于新模板完成 PPT 第 1-3 部分及封面制作", "第三部分_7-9部分_队友乙.pptx"),
+      true,
+      "外层「第三部分」不得覆盖细粒度区间「7-9部分」而误撞第 1-3 部分",
+    );
+    assert.equal(
+      deliverableMismatch("完成卫生评估方法 PPT 第 7-9 部分制作并上传群内", "第三部分_7-9部分_队友乙.pptx"),
+      false,
+    );
   } finally {
     _setProofFile(null);
     fs.rmSync(dir, { recursive: true, force: true });

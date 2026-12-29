@@ -3,7 +3,7 @@ import { chatLabelOf } from "./ownDone";
 import { isGroupChatSource } from "../channels/protocol";
 import { logProof } from "../tickets/proofs";
 import { appHm } from "../timezone";
-import { extractNumberedDivisionSlots } from "./taskDivision";
+import { extractPrimaryDivisionSlots } from "./taskDivision";
 
 const SELF_LABEL = "我（主人自己）";
 
@@ -14,14 +14,42 @@ export interface SentDone {
   local: string;
 }
 
-const FILE_LINE = new RegExp(`^${SELF_LABEL}\\s*发来文件[：:]\\s*(.+?)(?:，正文：「.*)?$`);
+const FILE_LINE = new RegExp(`^${SELF_LABEL}[：:]?\\s*发来文件[：:]\\s*(.+?)(?:，正文：「.*|（已读取.*|\\(已读取.*)?$`);
+const PEER_FILE_LINE = /^([^：:\n]{1,24}?)[：:]?\s*发来文件[：:]\s*(.+?)(?:，正文：「.*|（已读取.*|\(已读取.*)?$/;
 
 export function ownSentFiles(points: readonly string[]): string[] {
   return [...new Set(points.map((p) => FILE_LINE.exec(p.trim())?.[1]?.trim() ?? "").filter(Boolean))];
 }
 
+export function peerSentFiles(points: readonly string[]): { sender: string; fileName: string; line: string }[] {
+  const out: { sender: string; fileName: string; line: string }[] = [];
+  const seen = new Set<string>();
+  for (const raw of points) {
+    const line = raw.trim();
+    if (!line || line.startsWith(SELF_LABEL)) continue;
+    const m = PEER_FILE_LINE.exec(line);
+    if (!m) continue;
+    const sender = m[1].trim();
+    const fileName = m[2].trim();
+    if (!sender || !fileName || !DELIVERABLE_EXT.test(fileName)) continue;
+    const key = `${sender}:${fileName.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ sender, fileName, line });
+  }
+  return out;
+}
+
+export const DRAFT_FILENAME_RE = /草稿|初版|半成品|待改|待补|未完|暂定|试看|参考|模板|template|draft|wip/i;
+
 export const DELIVERABLE_EXT = /\.(xlsx|xls|xlsm|docx|doc|pptx|ppt|pdf|zip|rar|7z|csv|md|txt|py|ts|js)$/i;
-const GENERIC_GROUP_WORDS = new Set(["工作", "讨论", "交流", "通知", "文件", "资料", "东西", "今天", "明天", "下午", "上午", "晚上", "大家", "一起", "一下", "我们", "你们", "他们", "学生", "老师", "同学", "群聊", "小组", "项目"]);
+const GENERIC_GROUP_WORDS = new Set([
+  "工作", "讨论", "交流", "通知", "文件", "资料", "东西", "今天", "明天", "下午", "上午", "晚上",
+  "大家", "一起", "一下", "我们", "你们", "他们", "学生", "老师", "同学", "群聊", "小组", "项目",
+  "ppt", "pptx", "doc", "docx", "pdf", "xls", "xlsx", "word", "excel",
+  "卫生", "医学", "医药", "管理", "政策", "系统", "分析", "技术", "课程", "汇报", "报告", "作业",
+  "任务", "模板", "部分", "第一", "第二", "第三", "第四", "第五",
+]);
 const PENDING_TTL_MS = 48 * 3600_000;
 const GENERIC_ACRONYMS = new Set([
   "excel", "word", "powerpoint", "xlsx", "xls", "xlsm", "docx", "doc", "pptx", "ppt", "pdf", "csv", "zip", "rar", "txt",
@@ -72,9 +100,21 @@ export function deliverableMismatch(todoWhat: string, fileName: string, companio
   const evLow = `${stem} ${companionText}`.toLowerCase();
   const segs = deliverableSegments(stem);
 
-  const todoParts = extractNumberedDivisionSlots(todoWhat);
-  const fileParts = extractNumberedDivisionSlots(stem);
+  const todoParts = extractPrimaryDivisionSlots(todoWhat);
+  const fileParts = extractPrimaryDivisionSlots(stem);
   if (todoParts.size > 0 && fileParts.size > 0 && ![...fileParts].some((p) => todoParts.has(p))) {
+    return true;
+  }
+
+  const ext = fileName.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? "";
+  const wantsSlidesOnly = /(?:ppt|pptx|幻灯片|课件)/i.test(todoWhat)
+    && !/(?:word|docx?|文档|手册|报告|论文|表格|excel|xlsx?|pdf)/i.test(todoWhat);
+  if (wantsSlidesOnly && /^(?:docx?|xlsx?|xls|xlsm|csv|txt)$/.test(ext) && !sharedClue(todoWhat, cleanStem)) {
+    return true;
+  }
+  const wantsSheetOnly = /(?:excel|xlsx?|汇总表|统计表|数据表|表格)/i.test(todoWhat)
+    && !/(?:ppt|pptx|幻灯片|课件|word|docx?|文档|报告)/i.test(todoWhat);
+  if (wantsSheetOnly && /^(?:pptx?)$/.test(ext) && !sharedClue(todoWhat, cleanStem)) {
     return true;
   }
 
@@ -111,7 +151,7 @@ export function groupTopicMatches(what: string, groupName: string): boolean {
   const enRuns = g.toLowerCase().match(/[a-z]{3,}/g) ?? [];
   const wl = w.toLowerCase();
   for (const en of enRuns) {
-    if (wl.includes(en)) tokens.add(en);
+    if (!GENERIC_GROUP_WORDS.has(en) && wl.includes(en)) tokens.add(en);
   }
   const spans: [number, number][] = [];
   for (const t of tokens) {

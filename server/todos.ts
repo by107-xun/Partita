@@ -232,7 +232,35 @@ export function closeTodo(id: number, state: Exclude<TodoState, "open">, why: st
 
 export const REOPEN_WINDOW_MS = 24 * 3_600_000;
 const reopened = new Set<number>();
+const reopenedAtMap = new Map<number, number>();
 export function reopenedByOwner(id: number): boolean { return reopened.has(id); }
+
+export function reopenedSuppressesEvidence(
+  todo: Pick<TodoRow, "id" | "dueAt" | "closedWhy">,
+  evidenceAt?: number,
+): boolean {
+  if (!reopenedByOwner(todo.id) && !todo.closedWhy.startsWith("主人恢复了")) return false;
+  const dueMs = todo.dueAt ? Date.parse(todo.dueAt) : Number.NaN;
+  if (
+    todo.closedWhy.includes("原来：dropped·跨设备同步")
+    && Number.isFinite(dueMs)
+    && evidenceAt !== undefined
+    && evidenceAt >= dueMs
+  ) {
+    return false;
+  }
+  const reAt = reopenedAtMap.get(todo.id);
+  if (
+    reAt !== undefined
+    && Number.isFinite(dueMs)
+    && reAt < dueMs - 6 * 3_600_000
+    && evidenceAt !== undefined
+    && evidenceAt >= dueMs
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export function reopenTodo(id: number, now = Date.now()): boolean {
   const db = memoryDb();
@@ -243,6 +271,7 @@ export function reopenTodo(id: number, now = Date.now()): boolean {
     if (!r || r.state === "open" || !Number.isFinite(closedAt) || now - closedAt > REOPEN_WINDOW_MS) return false;
     db.prepare("update todos set state='open', closed_at='', closed_why=? where id=?").run(`主人恢复了（原来：${r.state}·${(r.closed_why ?? "").slice(0, 80)}）`, id);
     reopened.add(id);
+    reopenedAtMap.set(id, now);
     console.log(`[待办] #${id} 恢复（原来 ${r.state}：${r.closed_why ?? ""}）`);
     for (const fn of reopenedListeners) { try { fn({ id, prevClosedAt: closedAt, at: now }); } catch {  } }
     return true;
