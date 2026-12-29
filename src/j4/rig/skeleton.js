@@ -85,6 +85,7 @@ function supportLeg(side,tag,bones,landmarks){
 export function poseRig(p,h={}){
  const [x=0,y=0,,,,,,,follow=1,lean=0,shrug=0,breath=0,,,weight=0,twist=0,bow=0,attend=0]=p;
  const {hem=0,belt=0,flutter=0,wrist=0,flex=0,front=0,rear=0,lift=0}=h.motion||{};
+ const {restSwing=0}=h;
  const load=clamp(weight),shift=clamp(h.support??load),expansion=clamp(breath);
  const yaw=clamp((h.yaw??x)*.455*follow+twist,-18,18);
  const nod=clamp(-(h.pitch??y)*.183*follow,-5.6,5.6);
@@ -115,15 +116,18 @@ export function poseRig(p,h={}){
      nod+7.8*bow,roll+side*elevation*.615);
   const shoulder=transform(clav,socket);
   const lag=clamp((h.arm||0)*follow,-14,14);
+  // A little more clearance on the loaded side keeps the relaxed hand
+  // outside the coat. Both joints rotate around the existing bind points.
+  const swing=restSwing*(side*restSwing>0 ? 1.22 : .84);
   const arm=joint(socket,shoulder,yaw*.57, .36*nod-side*.32*yaw+lag*.14-1.6*curl-2.8*alert,
-     roll*.25+side*(.98*expansion+.87*shrug)+carry*2.8+lag*.11+side*(1.7*alert-2.95*curl)-.065*yaw);
+     roll*.25+1.91*swing+side*(.98*expansion+.87*shrug)+carry*2.8+lag*.11+side*(1.7*alert-2.95*curl)-.065*yaw);
   bones['clav'+tag]=clav;bones['arm'+tag]=arm;
   landmarks['shoulder'+tag]=shoulder;
   const elbow=[6+side*145,-366,0];
   landmarks['elbow'+tag]=transform(arm,elbow);
   const fore=joint(elbow,landmarks['elbow'+tag],yaw*.41,
    nod*.25-side*.2*yaw+lag*.18-2.6*shrug-7.2*curl-6.3*alert+flex*.32-1.4*rollHand,
-   roll*.11+side*(1.4*shrug+.41*expansion)+carry*3.7+lag*.17+side*(3.6*alert-5.4*curl)+wrist*.28-.078*yaw+side*1.76*rollHand);
+   roll*.11+2.7*swing+side*(1.4*shrug+.41*expansion)+carry*3.7+lag*.17+side*(3.6*alert-5.4*curl)+wrist*.28-.078*yaw+side*1.76*rollHand);
   bones['fore'+tag]=fore;
   supportLeg(side,tag,bones,landmarks);
   // Keep the hinge under the wool cuff. Let the fingers hang under

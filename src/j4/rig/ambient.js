@@ -1,28 +1,48 @@
 // Time here is *visible, unpaused idle time*. No wall-clock callbacks:
 // returning from the background must not replay missed gestures.
-const gaps={low:[30,65],quiet:[55,105],preview:[3,5]};
-const groups=[['scarf','glasses','warm','ear','cuff'],['distance','chill','doze']];
+const gaps={low:[30,58],quiet:[55,105],preview:[3,5]};
+// Leave up to seven seconds for a current movement to finish naturally.
+const gestures=['scarf','distance','glasses','chill','warm','doze','ear','cuff'];
+const painted=new Set(['scarf','glasses','warm','ear','cuff']);
+
+// Draw without replacement. Keep the recent history over refills, including
+// a manually requested gesture. Never retry a random pick in a loop.
+export function makeDeck(ids,random){
+ const recent=[];
+ let remaining=ids.slice();
+ function remember(id){
+  if(!ids.includes(id))return;
+  remaining=remaining.filter(x=>x!==id);
+  recent.unshift(id);
+  // Four dialogue choices need two available candidates across refills;
+  // banning the last three would lock the next round to the same order.
+  recent.length=Math.min(recent.length,3,Math.max(1,ids.length-2));
+ }
+ function draw(group){
+  if(!remaining.length)remaining=ids.slice();
+  let options=remaining.filter(x=>!recent.includes(x));
+  if(!options.length)options=remaining.slice();
+  if(group&&recent.length>=2&&group(recent[0])===group(recent[1])){
+   const other=options.filter(x=>group(x)!==group(recent[0]));
+   if(other.length)options=other;
+  }
+  const id=options[Math.floor(random()*options.length)];
+  remember(id);
+  return id;
+ }
+ return {draw,remember};
+}
 export const titles={ear:'拨弄耳发',cuff:'低头看袖口',scarf:'整理围巾',glasses:'扶眼镜',warm:'双手取暖',distance:'抬眼望远',chill:'缩肩避风',doze:'困倦点头'};
 export function makeIdlePlan(random=Math.random){
- let mode='low',remaining,active=null,next=0;
- const bags=[[],[]],last=[null,null];
+ let mode='low',remaining,active=null;
+ const {draw,remember}=makeDeck(gestures,random);
  function rest(){
   const [lo,hi]=gaps[mode]||[Infinity,Infinity];
   remaining=mode==='off'?Infinity:lo+random()*(hi-lo);
  }
  function reset(){active=null;rest()}
- function remember(id){
-  const g=groups.findIndex(row=>row.includes(id));
-  if(g===-1)return;
-  last[g]=id;bags[g]=bags[g].filter(x=>x!==id);next=1-g;
- }
  function take(){
-  const k=next;
-  if(!bags[k].length)bags[k]=groups[k].slice();
-  let choices=bags[k].filter(id=>id!==last[k]);
-  if(!choices.length)choices=groups[k].filter(id=>id!==last[k]);
-  const id=choices[Math.floor(random()*choices.length)];
-  remember(id);
+  const id=draw(key=>painted.has(key));
   return {id,age:0,speed:.92+.13*random(),amount:.87+.12*random()};
  }
  reset();
@@ -33,13 +53,13 @@ export function makeIdlePlan(random=Math.random){
    mode=value;rest();
    // Let a gesture that is already on screen settle when switched off.
   },
-  tick(dt,mayStart=true){
+  tick(dt,mayStart=true,settled=true){
    if(active){
     active.age+=dt*active.speed;
     if(active.age>=9)reset();
    }else if(mayStart&&mode!=='off'){
     remaining-=dt;
-    if(remaining<=0)active=take();
+    if(remaining<=0&&settled)active=take();
    }
    return active;
   },

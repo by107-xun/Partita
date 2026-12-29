@@ -36,6 +36,7 @@ const painted = ref(false);
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 let stage: ReturnType<typeof createStage> | undefined;
 let raf = 0, last = 0, bust = 0, anchorY = 0, serial = 0, disposed = false;
+let blending = false;
 let poke = false, idleAct = false, typing = false, interrupted = false;
 let lastTyping = -Infinity;
 watch(() => props.pokeNonce, () => { poke = true; });
@@ -57,9 +58,10 @@ function frame(now: number) {
     return;
   }
   const talking = !!props.speaking || (props.mouth ?? 0) > .045;
-  const fps = props.lowPower && !talking && !props.recording && !props.listening ? 8 : 30;
+  const fps = props.lowPower && !blending && !talking && !props.recording && !props.listening ? 8 : 30;
   if (last && now - last < 1000 / fps - 1) return;
-  const dt = last ? Math.min(.16, (now - last) / 1000) : 0;
+  // A slow dual-pass frame must not skip the handover on the next draw.
+  const dt = last ? Math.min(blending ? .05 : .16, (now - last) / 1000) : 0;
   last = now;
   const rect = target.getBoundingClientRect();
   const w = rect.width, h = rect.height;
@@ -97,6 +99,7 @@ function frame(now: number) {
       form: test ? .17 * Math.cos(now * .01) : props.mouthForm ?? 0,
       cadence: props.speechCadence ?? 0, poke, typing, idleAct, interrupted,
     });
+    blending = result.blending;
     painted.value = true;
     poke = typing = idleAct = interrupted = false;
     if (el.dataset.phase !== result.phase) el.dataset.phase = result.phase;

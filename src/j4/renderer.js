@@ -70,10 +70,10 @@ export function createStage(canvas,[img,atlas,...layers]){
   cloth.value.set(rig.pitch,shrug*7.5,(trace.arm*.69+trace.lag*8)*follow);
   head.orient(-y*Math.PI/180,x*Math.PI/180,rig.neckRoll,'YXZ');
   const neutral={...rig.landmarks};
-  blend(camera,amount,slot===24,raised=>{
+  blend(camera,amount,slot,raised=>{
    rig.landmarks={...neutral};bindReach(arms);change(rig,frame,raised);
   });
-  return {phase,gesture};
+  return {phase,gesture,blending:amount>0&&amount<1};
  }
  return {view,render,dispose,playAction:companion.playAction};
 }

@@ -7,7 +7,7 @@ export interface FrameInput {
 }
 export function createStage(canvas: HTMLCanvasElement, images: HTMLImageElement[]): {
   view(w: number,h: number,dpr: number,x: number,y: number,units: number): void;
-  render(dt: number,input: FrameInput): { phase: string; gesture: string };
+  render(dt: number,input: FrameInput): { phase: string; gesture: string; blending: boolean };
   playAction(name: string): boolean;
   dispose(release?:boolean): void;
 };
