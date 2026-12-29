@@ -47,3 +47,72 @@ test("★ 坏 JSON 不许把整条流带崩 —— 上游是别人的 CLI，它�
   const r = humanizeChunk("", '{"坏的\n正常一行\n');
   assert.match(r.text, /正常一行/);
 });
+
+test("★ Antigravity CLI（agy）stream-json：过滤 init/中间片段，展示工具调用、子代理与最终答复/报错", () => {
+  assert.equal(
+    humanizeAgentLine(JSON.stringify({ event: "init", conversation_id: "c1", init: { cwd: "/tmp", tools: ["run_command"] } })),
+    null,
+  );
+  assert.equal(
+    humanizeAgentLine(JSON.stringify({ event: "step_update", step_update: { step_index: 0, state: "DONE", step_type: "user_input" } })),
+    null,
+  );
+  assert.equal(
+    humanizeAgentLine(JSON.stringify({ event: "step_update", step_update: { step_index: 1, state: "ACTIVE", step_type: "agent_response", text_delta: "半句" } })),
+    null,
+  );
+
+  const toolOk = humanizeAgentLine(JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 2,
+      state: "DONE",
+      step_type: "tool",
+      tool_name: "run_command",
+      tool_info: { name: "run_command", parameters: { CommandLine: "npm test" }, output: "ok" },
+    },
+  })) ?? "";
+  assert.match(toolOk, /用了「run_command」：npm test/);
+  assert.match(toolOk, /↳ 好了/);
+
+  const toolFail = humanizeAgentLine(JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 3,
+      state: "DONE",
+      step_type: "tool",
+      tool_name: "write_to_file",
+      tool_info: { name: "write_to_file", parameters: { TargetFile: "D:/demo/out.md" }, error: { message: "permission denied" } },
+    },
+  })) ?? "";
+  assert.match(toolFail, /用了「write_to_file」：D:\/demo\/out\.md/);
+  assert.match(toolFail, /↳ 没成：permission denied/);
+
+  const sub = humanizeAgentLine(JSON.stringify({
+    event: "step_update",
+    step_update: {
+      step_index: 4,
+      state: "DONE",
+      step_type: "subagent",
+      subagent_info: { subagents: [{ role: "Code Researcher", type_name: "research" }] },
+    },
+  })) ?? "";
+  assert.match(sub, /派了子代理：Code Researcher/);
+
+  assert.equal(
+    humanizeAgentLine(JSON.stringify({ event: "result", result: { status: "SUCCESS", response: "已经整理好了\n" } })),
+    "已经整理好了",
+  );
+  assert.equal(
+    humanizeAgentLine(JSON.stringify({ event: "result", result: { status: "ERROR", response: "", error: "authentication required" } })),
+    "authentication required",
+  );
+  assert.equal(
+    humanizeAgentLine('AGY_ERROR: {"short_error":"Model quota exhausted","status":"RESOURCE_EXHAUSTED","retryable":false}'),
+    "RESOURCE_EXHAUSTED: Model quota exhausted",
+  );
+  assert.equal(
+    humanizeAgentLine(JSON.stringify({ conversation_id: "c2", status: "SUCCESS", response: "单包 JSON 返回" })),
+    "单包 JSON 返回",
+  );
+});

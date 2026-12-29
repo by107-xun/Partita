@@ -111,7 +111,8 @@ function wskLoad() {
   wskDraft.target = s?.target ?? ""; wskDraft.cwd = s?.cwd ?? "";
   wskDraft.confirm = s?.confirm ?? false; wskDraft.fallback = s?.fallback ?? false; wskDraft.timeoutSec = s?.timeoutSec ?? 0;
   appSearch.value = "";
-  if (s?.kind === "agent" && /^\s*claude(\.exe|\.cmd)?\s/.test(s.target)) wskClaudePerm.value = claudePermOf(s.target);
+  if (s?.kind === "agent" && /^\s*claude(\.exe|\.cmd)?\s/i.test(s.target)) wskClaudePerm.value = claudePermOf(s.target);
+  if (s?.kind === "agent" && /^\s*agy(\.exe|\.cmd)?\s/i.test(s.target)) wskAgyPerm.value = agyPermOf(s.target);
 }
 watch(wskSel, (v) => { if (v !== "") { wskLoad(); wskEditing.value = true; } });
 function wskNew(kind: WorkSkillKind) {
@@ -143,18 +144,40 @@ function claudePermOf(target: string): ClaudePerm {
   if (target.includes("acceptEdits")) return "edits";
   return "readonly";
 }
-const wskCliKind = computed<"claude" | "opencode" | "codex" | "custom">(() => {
+type AgyPerm = "full" | "auto" | "edits" | "plan";
+const wskAgyPerm = ref<AgyPerm>("full");
+const AGY_PERM_FLAG: Record<AgyPerm, string> = {
+  full: " --dangerously-skip-permissions",
+  auto: " --mode auto",
+  edits: " --mode accept-edits",
+  plan: " --mode plan",
+};
+function agyPermOf(target: string): AgyPerm {
+  if (target.includes("--dangerously-skip-permissions")) return "full";
+  if (/--mode(?:=|\s+)auto\b/.test(target)) return "auto";
+  if (/--mode(?:=|\s+)plan\b/.test(target)) return "plan";
+  return "edits";
+}
+const wskCliKind = computed<"claude" | "agy" | "opencode" | "codex" | "custom">(() => {
   const t = wskDraft.target.trimStart();
-  if (/^claude(\.exe|\.cmd)?\s/.test(t)) return "claude";
-  if (/^opencode(\.exe|\.cmd)?\s/.test(t)) return "opencode";
-  if (/^codex(\.exe|\.cmd)?\s/.test(t)) return "codex";
+  if (/^claude(\.exe|\.cmd)?\s/i.test(t)) return "claude";
+  if (/^agy(\.exe|\.cmd)?\s/i.test(t)) return "agy";
+  if (/^opencode(\.exe|\.cmd)?\s/i.test(t)) return "opencode";
+  if (/^codex(\.exe|\.cmd)?\s/i.test(t)) return "codex";
   return "custom";
 });
 const wskIsClaude = computed(() => wskCliKind.value === "claude");
+const wskIsAgy = computed(() => wskCliKind.value === "agy");
 function wskUseClaude() {
   wskDraft.target = `claude -p "{输入}" --output-format stream-json --verbose${CLAUDE_PERM_FLAG[wskClaudePerm.value]}`;
   if (!wskDraft.name.trim()) wskDraft.name = "让 Claude Code 干活";
   if (!wskDraft.desc.trim()) wskDraft.desc = "用户交代写代码/改文件/整理项目这类要动手干的活的时候";
+  wskDraft.confirm = true;
+}
+function wskUseAgy() {
+  wskDraft.target = `agy -p "{输入}" --output-format stream-json${AGY_PERM_FLAG[wskAgyPerm.value]}`;
+  if (!wskDraft.name.trim()) wskDraft.name = "Antigravity CLI";
+  if (!wskDraft.desc.trim()) wskDraft.desc = "用户点名让 Antigravity / agy 干活，或需要综合编码、文档调研与多步工程任务的时候";
   wskDraft.confirm = true;
 }
 function wskUseOpencode() {
@@ -176,6 +199,10 @@ function wskUseCustomCli() {
 function wskSetClaudePerm(ev: Event) {
   wskClaudePerm.value = (ev.target as HTMLSelectElement).value as ClaudePerm;
   wskUseClaude();
+}
+function wskSetAgyPerm(ev: Event) {
+  wskAgyPerm.value = (ev.target as HTMLSelectElement).value as AgyPerm;
+  wskUseAgy();
 }
 function wskSave() {
   wsSend({ type: "save_work_skill", payload: { skill: {
@@ -479,7 +506,7 @@ defineExpose({ handleMessage, refresh });
                 <div v-if="wskSel === '' && wskEditing" class="pcard-item sel"><b>{{ wskDraft.name || "（新技能·未保存）" }}</b></div>
                 <button class="pcard-new" @click="wskNew('app')">＋ 打开应用 / 网址</button>
                 <button class="pcard-new" @click="wskNew('command')">＋ 执行一条命令</button>
-                <button class="pcard-new" @click="wskNew('agent')">＋ CLI 智能体（如 Claude Code）</button>
+                <button class="pcard-new" @click="wskNew('agent')">＋ CLI 智能体（如 Claude Code / Antigravity）</button>
               </div>
               <div class="pcard-form" v-if="wskEditing">
                 <div class="wsk-kinds">
@@ -508,6 +535,7 @@ defineExpose({ handleMessage, refresh });
                   <template v-if="wskDraft.kind === 'agent'">
                     <div class="wsk-cli-presets">
                       <button class="wsk-app" :class="{ sel: wskCliKind === 'claude' }" @click="wskUseClaude()">Claude Code</button>
+                      <button class="wsk-app" :class="{ sel: wskCliKind === 'agy' }" @click="wskUseAgy()">Antigravity CLI</button>
                       <button class="wsk-app" :class="{ sel: wskCliKind === 'opencode' }" @click="wskUseOpencode()">OpenCode</button>
                       <button class="wsk-app" :class="{ sel: wskCliKind === 'codex' }" @click="wskUseCodex()">Codex</button>
                       <button class="wsk-app" :class="{ sel: wskCliKind === 'custom' }" @click="wskUseCustomCli()">自定义</button>
@@ -518,6 +546,14 @@ defineExpose({ handleMessage, refresh });
                         <option value="cmd">改文件 + 跑命令（推荐，可建 Office 文档）</option>
                         <option value="edits">只许改文件（跑命令会被拦）</option>
                         <option value="readonly">只读调研（只看不改）</option>
+                      </select>
+                    </label>
+                    <label v-else-if="wskIsAgy" class="pcard-field"><span>权限模式</span>
+                      <select :value="wskAgyPerm" @change="wskSetAgyPerm">
+                        <option value="full">全自动（免权限确认，推荐配合先问我一声）</option>
+                        <option value="auto">自动模式（安全操作自动放行，需本机沙箱）</option>
+                        <option value="edits">自动改文件（仅自动批准工作区文件修改）</option>
+                        <option value="plan">只读规划（只分析调研不改文件）</option>
                       </select>
                     </label>
                   </template>

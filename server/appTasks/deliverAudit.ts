@@ -48,7 +48,7 @@ export function modelFamilyOf(agentOrModel: string): ModelFamily {
   if (!s || s === "dsh" || s === "builtin:dsh" || s === "自己动手" || s === "builtin:self" || s === "低成本起草" || s.includes("deepseek")) return "deepseek";
   if (s.includes("claude") || s.includes("anthropic")) return "claude";
   if (s.includes("codex") || s.includes("openai") || s.includes("gpt") || s.includes("o1") || s.includes("o3")) return "openai";
-  if (s.includes("gemini") || s.includes("google")) return "gemini";
+  if (s.includes("gemini") || s.includes("google") || s.includes("antigravity") || /(?:^|[\s:_\-/])agy(?:$|[\s:_\-/.])/.test(s)) return "gemini";
   if (s.includes("qwen") || s.includes("silicon")) return "qwen";
   if (s.includes("glm") || s.includes("zhipu") || s.includes("zai-org")) return "glm";
   if (s.includes("kimi") || s.includes("moonshot")) return "kimi";

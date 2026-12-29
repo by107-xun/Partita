@@ -59,8 +59,8 @@ export const KNOWN_HANDS: readonly KnownHand[] = [
   },
   {
     id: "agy", name: "Antigravity CLI", kind: "agent", bin: "agy", versionArgs: ["--version"],
-    run: `agy "{输入}"`,
-    good: "综合编码与多步工程任务。",
+    run: `agy -p "{输入}" --output-format stream-json --mode accept-edits`,
+    good: "综合编码、多步工程与文档调研任务（Google Antigravity CLI）。",
   },
 ];
 
@@ -204,7 +204,7 @@ export async function probeAllCliHandsHealth(env: NodeJS.ProcessEnv = process.en
         : h.id === "codex" ? [path.join(home, ".codex", "auth.json"), path.join(home, ".codex", "config.toml")]
         : h.id === "opencode" ? [path.join(home, ".config", "opencode"), path.join(home, ".local", "share", "opencode")]
         : h.id === "gemini" ? [path.join(home, ".gemini")]
-        : [path.join(home, ".gemini", "antigravity")],
+        : [path.join(home, ".gemini", "antigravity"), path.join(home, ".gemini", "antigravity-cli")],
     })),
   ];
 

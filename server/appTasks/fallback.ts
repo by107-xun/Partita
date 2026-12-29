@@ -57,6 +57,8 @@ const QUOTA_PATTERNS: readonly RegExp[] = [
   /\b(?:credits?|balance) (?:is |are )?(?:exhausted|depleted|insufficient)\b/i,
   /\b(?:exhausted|depleted|insufficient) (?:credits?|balance)\b/i,
   /\busage[_ -]limit[_ -]reached\b/i,
+  /\bRESOURCE_EXHAUSTED\b/i,
+  /\b(?:out of|hit (?:your |the )?)quota\b/i,
   /(?:额度|配额|余额)(?:不足|已用尽|耗尽|已耗尽|已达上限)/,
   /(?:已达到|超过)(?:当前)?(?:使用|会话|每日|每周|每月)?(?:额度|配额|限制)/,
 ];
@@ -73,6 +75,8 @@ const AUTH_PATTERNS: readonly RegExp[] = [
   /\binvalid[_ -]api[_ -]key\b/i,
   /\bAPI key (?:is |has )?(?:expired|invalid|revoked)\b/i,
   /\bauthentication[_ -]?failed\b/i,
+  /\bauthentication\s+required\b/i,
+  /\bUNAUTHENTICATED\b/i,
   /\bnot logged in\b/i,
   /\bplease\s+(?:run|log\s*in)\b.*\blogin\b/i,
   /(?:密钥|令牌|登录)(?:已过期|无效|失效)/,

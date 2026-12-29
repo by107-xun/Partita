@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { DSH_AGENT_ID, type TaskAgent } from "./agents";
+import { appHm } from "../timezone";
 import {
   _resetHandoffTrackerForTest,
   _setCooldownFileForTest,
@@ -34,6 +35,8 @@ test("🛡️ 失败诊断：区分账号受限 / 额度耗尽 / 限流 / 认证
   assert.equal(q?.resetText, "15:30");
   assert.equal(detectAgentFailure("HTTP 429 Too Many Requests. Retry-After: 20 minutes")?.kind, "rate_limited");
   assert.equal(detectAgentFailure("Error: invalid_api_key — this API key has expired")?.kind, "auth_failed");
+  assert.equal(detectAgentFailure("RESOURCE_EXHAUSTED: Model quota exhausted")?.kind, "quota_exhausted");
+  assert.equal(detectAgentFailure("UNAUTHENTICATED: authentication required")?.kind, "auth_failed");
   assert.equal(detectAgentFailure("SyntaxError: Unexpected token } at line 12\n退出码 1"), null, "普通代码报错不算账号故障");
   assert.equal(detectAgentFailure(""), null);
 });
@@ -44,8 +47,7 @@ test("🛡️ 冷却时长解析：支持 ISO / 相对时长（中英文）/ 钟
   assert.equal(computeUnavailableUntil("rate_limited", "in 20 minutes", NOW), NOW + 20 * 60_000);
   assert.equal(computeUnavailableUntil("quota_exhausted", "2026-11-20T18:00:00+08:00", NOW), Date.parse("2026-11-20T18:00:00+08:00"));
   const clk = computeUnavailableUntil("quota_exhausted", "15:30", NOW);
-  assert.equal(new Date(clk).getHours(), 15);
-  assert.equal(new Date(clk).getMinutes(), 30);
+  assert.equal(appHm(clk), "15:30");
   assert.equal(computeUnavailableUntil("rate_limited", "", NOW), NOW + 15 * 60_000);
   assert.equal(computeUnavailableUntil("account_restricted", "", NOW), NOW + 1440 * 60_000);
 });

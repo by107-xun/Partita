@@ -96,3 +96,16 @@ test("没装的手就算写了投影也投不下去", () => {
   const { env, file } = fakeEnv([]);
   assert.equal(detectHands(env, file).find((h) => h.id === "claude")?.canProject, false);
 });
+
+test("Antigravity CLI（agy）默认用无头 print + stream-json，且未验投影不虚报 canProject", () => {
+  const agy = KNOWN_HANDS.find((h) => h.id === "agy");
+  assert.ok(agy, "KNOWN_HANDS 必须登记 agy");
+  assert.match(agy.run, /\bagy\s+-p\s+"\{输入\}"/, "必须走 -p 无头模式，不能起交互式 TUI 卡死");
+  assert.match(agy.run, /--output-format\s+stream-json/);
+  const { env, file } = fakeEnv(["agy.exe"]);
+  setHandEnabled("agy", true, file);
+  const st = detectHands(env, file).find((h) => h.id === "agy");
+  assert.equal(st?.installed, true);
+  assert.equal(st?.enabled, true);
+  assert.equal(st?.canProject, false);
+});

@@ -7,11 +7,20 @@ import { saveRules } from "../handbook";
 import { writeDshBrief } from "../dshAcp";
 import { cancelWorkTask, deleteWorkSkill, listWorkSkills, listWorkTasks, saveWorkSkill, scanInstalledApps } from "../work";
 import { grant24hScope, revokeWorkGrant, workGrantsView } from "../workGrants";
+import { deliverAgentView } from "./eventHandlers";
 import { broadcast, type ClientMsg, send } from "./hub";
 
 export async function onGetWorkSkills(socket: WebSocket, msg: ClientMsg<"get_work_skills">) { send(socket, { type: "work_skills", payload: { skills: listWorkSkills() } }); return; }
-export async function onSaveWorkSkill(socket: WebSocket, msg: ClientMsg<"save_work_skill">) { broadcast({ type: "work_skills", payload: { skills: saveWorkSkill(msg.payload.skill) } }); return; }
-export async function onDeleteWorkSkill(socket: WebSocket, msg: ClientMsg<"delete_work_skill">) { broadcast({ type: "work_skills", payload: { skills: deleteWorkSkill(msg.payload.id) } }); return; }
+export async function onSaveWorkSkill(socket: WebSocket, msg: ClientMsg<"save_work_skill">) {
+  broadcast({ type: "work_skills", payload: { skills: saveWorkSkill(msg.payload.skill) } });
+  broadcast({ type: "deliver_agent", payload: deliverAgentView() });
+  return;
+}
+export async function onDeleteWorkSkill(socket: WebSocket, msg: ClientMsg<"delete_work_skill">) {
+  broadcast({ type: "work_skills", payload: { skills: deleteWorkSkill(msg.payload.id) } });
+  broadcast({ type: "deliver_agent", payload: deliverAgentView() });
+  return;
+}
 export async function onGetWorkTasks(socket: WebSocket, msg: ClientMsg<"get_work_tasks">) { send(socket, { type: "work_tasks", payload: { tasks: listWorkTasks() } }); return; }
 export async function onCancelWorkTask(socket: WebSocket, msg: ClientMsg<"cancel_work_task">) { cancelWorkTask(msg.payload.id); return; }
 export async function onGetInstalledApps(socket: WebSocket, msg: ClientMsg<"get_installed_apps">) { send(socket, { type: "installed_apps", payload: { apps: scanInstalledApps() } }); return; }

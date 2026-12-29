@@ -8,6 +8,7 @@ import {
   AUDIT_FILE_NAME,
   auditFolderCode,
   auditFolderCrossModel,
+  modelFamilyOf,
   pickDistinctReviewer,
   readAuditReport,
 } from "./deliverAudit";
@@ -27,6 +28,17 @@ test("🔎 异模型选路 & 按活的种类挂心得：优先挑与执行方不
   const r2 = pickDistinctReviewer("skill:claude-main", cands);
   assert.equal(r2.picked?.id, "deepseek", "Claude 做的换 DeepSeek 查");
   assert.equal(r2.distinctFromDoer, true);
+
+  assert.equal(modelFamilyOf("Antigravity CLI"), "gemini");
+  assert.equal(modelFamilyOf("skill:sk_agy_cli"), "gemini");
+  assert.equal(modelFamilyOf("agy"), "gemini");
+  assert.equal(modelFamilyOf("strategy"), "other");
+  const rAgy = pickDistinctReviewer("skill:sk_agy_cli", [
+    { id: "gemini", name: "Gemini", family: "gemini" as const },
+    ...cands,
+  ]);
+  assert.equal(rAgy.picked?.id, "deepseek", "Antigravity CLI(gemini) 做的换非 gemini 家族查");
+  assert.equal(rAgy.distinctFromDoer, true);
 
   const r3 = pickDistinctReviewer("dsh", [cands[0]]);
   assert.equal(r3.distinctFromDoer, false);
