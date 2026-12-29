@@ -78,11 +78,12 @@ export function useShapeStudio(deps: ShapeStudioDeps) {
   const previewUrl = ref(avatarSettings.current && avatarKindOf(avatarSettings.current) !== "sprite" ? avatarSettings.current : AVATARS[0].url);
   const previewKind = computed(() => avatarKindOf(previewUrl.value));
   const isPreviewLive2D = computed(() => previewKind.value === "live2d");
+  const isPreviewJ4 = computed(() => previewKind.value === "j4");
   const isPreviewIki = computed(() => previewKind.value === "iki");
   const isPreviewThree = computed(() => isThreeAvatar(previewKind.value));
   const isPreviewPmx = computed(() => previewKind.value === "pmx");
   const isPreviewSprite = computed(() => previewKind.value === "sprite");
-  const previewHasBody = computed(() => isPreviewLive2D.value || isPreviewIki.value || isPreviewThree.value || isPreviewPmx.value || isPreviewSprite.value);
+  const previewHasBody = computed(() => isPreviewLive2D.value || isPreviewJ4.value || isPreviewIki.value || isPreviewThree.value || isPreviewPmx.value || isPreviewSprite.value);
   const previewIkiBust = ref(false);
   const previewIkiSpeaking = ref(false);
   const previewIkiPoke = ref(0);
@@ -1113,6 +1114,7 @@ export function useShapeStudio(deps: ShapeStudioDeps) {
     previewKind,
     isPreviewLive2D,
     isPreviewIki,
+    isPreviewJ4,
     isPreviewThree,
     isPreviewPmx,
     isPreviewSprite,

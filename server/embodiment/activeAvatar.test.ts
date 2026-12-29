@@ -1,4 +1,5 @@
 import test from "node:test";
+import { J4_AVATAR } from "../../shared/j4Avatar";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -64,6 +65,12 @@ function makeSolidBgRgbPng(width: number, height: number): Buffer {
     chunk("IEND", Buffer.alloc(0)),
   ]);
 }
+
+test("冬装 J4 在第一次捕获肖像前保留全身比例和内置名称", () => {
+  const avatar = resolveActiveAvatar({ currentUrl: J4_AVATAR.url, imported: [], publicModelsDir: os.tmpdir() });
+  assert.equal(avatar.label, J4_AVATAR.label);
+  assert.equal(avatar.bodyForm, "humanoid");
+});
 
 test("detectAvatarKind: 精确区分 live2d / sprite / vrm / pmx", () => {
   assert.equal(detectAvatarKind("/models/sample/sample.model3.json"), "live2d");

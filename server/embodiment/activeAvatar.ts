@@ -1,3 +1,4 @@
+import { J4_AVATAR } from "../../shared/j4Avatar";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { writeFileAtomic } from "../system/atomicWrite";
 import { stripSolidBackgroundPng } from "./pngAlphaKey";
 
 const PROJECT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const DEFAULT_FALLBACK_AVATAR_URL = "/models/by107/by107.iki";
+const DEFAULT_FALLBACK_AVATAR_URL = J4_AVATAR.url;
 
 export type AvatarKind = "live2d" | "sprite" | "vrm" | "pmx";
 export type AvatarBodyForm = "chibi" | "humanoid";
@@ -171,6 +172,7 @@ function readSpriteStates(spriteJsonPath: string): Record<string, AvatarAssetFil
 }
 
 function labelFromUrl(url: string, imported: Array<{ label?: string; rel?: string }>): string {
+  if (url === J4_AVATAR.url) return J4_AVATAR.label;
   for (const item of imported) {
     if (item.rel && url.includes(item.rel)) {
       return (item.label || path.basename(item.rel)).trim();
@@ -405,8 +407,10 @@ export function resolveActiveAvatar(opts?: {
   }
 
   const meta = !opts?.publicModelsDir && !opts?.importedAvatarDir ? readCapturedMeta(url) : {};
-  let bodyForm: AvatarBodyForm = meta.bodyForm ?? (/(团子|chibi|q版|dango|毛球)/i.test(`${label} ${url}`) ? "chibi" : "humanoid");
-  if (!meta.bodyForm && portraitPath) {
+  // J4 的名字含「团子」，原画是正常身材比例。首次捕获肖像前也应使用相同的取景。
+  const knownForm = url === J4_AVATAR.url ? "humanoid" : undefined;
+  let bodyForm: AvatarBodyForm = meta.bodyForm ?? knownForm ?? (/(团子|chibi|q版|dango|毛球)/i.test(`${label} ${url}`) ? "chibi" : "humanoid");
+  if (!meta.bodyForm && !knownForm && portraitPath) {
     try {
       const head = Buffer.alloc(32);
       const fd = fs.openSync(portraitPath, "r");

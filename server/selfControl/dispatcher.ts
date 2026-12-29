@@ -62,6 +62,9 @@ function dynamicNameHit(text: string, deps: SelfControlDeps): boolean {
   for (const a of avatars) {
     const short = a.label.replace(/[（(][^）)]*[）)]/g, "").replace(/📁/g, "").trim().toLowerCase();
     if (short.length >= 2 && low.includes(short)) return true;
+    for (const seg of short.split(/[·•\-_/|]+/).map((s) => s.trim())) {
+      if (seg.length >= 2 && low.includes(seg)) return true;
+    }
   }
   const personas = deps.listPersonaCards().cards;
   for (const p of personas) {

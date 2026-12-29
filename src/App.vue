@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { BRAIN_PORT, AVATAR_PORT, VOICES, GIVEN_IMAGE_MAX_EDGE, MAX_GIVEN_IMAGE_BYTES, type AvatarActionLifecycle, type AvatarCapabilityReportPayload, type CameraAmbientScene, type GivenFile, type GivenImage, type ServerToClient, type UserMessage, type SetVoiceMessage, type SetName } from "../shared/protocol";
 import type { BehaviorTakeoverCommandPayload, BehaviorTakeoverPolicy, BehaviorTakeoverResultPayload } from "../shared/behavior/RealTakeover";
+const J4Stage = defineAsyncComponent(() => import("./J4Stage.vue"));
 const Live2DStage = defineAsyncComponent(() => import("./Live2DStage.vue"));
 import SpriteStage from "./SpriteStage.vue";
 import UiIcon from "./components/UiIcon.vue";
@@ -607,6 +608,7 @@ function connect() {
     } else if (msg.type === "stop_audio") {
       thinking.value = false;
       stopPlayback();
+      if (avatarKind.value === "j4" && listening.value) pulseJ4Hearing();
       if (msg.payload?.bubble) {
         showBubble(msg.payload.bubble, 1800, true);
       }
@@ -2368,6 +2370,7 @@ function enqueueAudio(b64: string) {
   invokeNative("play_audio", { bytes: Array.from(bytes) }).catch((e) => console.error("原生播放失败", e));
 }
 function stopPlayback() {
+  j4Interrupt.value++;
   invokeNative("stop_audio_native").catch(() => {});
   for (const s of scheduledSources) { try { s.stop(); } catch {  } }
   scheduledSources = [];
@@ -2417,6 +2420,28 @@ let micCtx: AudioContext | null = null;
 let micNode: ScriptProcessorNode | null = null;
 let micMode: "ptt" | "listen" | "enroll" | null = null;
 const listening = ref(false);
+// The continuous-listening switch is persistent. Only animate a recent
+// burst of input, never the entire time the mic is armed.
+const j4Hearing = ref(false);
+const j4Interrupt = ref(0);
+let j4Release: number | undefined;
+function clearJ4Hearing() {
+  window.clearTimeout(j4Release);
+  j4Hearing.value = false;
+}
+function pulseJ4Hearing() {
+  window.clearTimeout(j4Release);
+  j4Hearing.value = true;
+  j4Release = window.setTimeout(clearJ4Hearing, 580);
+}
+function observeJ4Input(samples: Float32Array | Int16Array, scale: number) {
+  if (avatarKind.value !== "j4" || !listening.value || thinking.value || speaking.value || mouthOpen.value >= .04) return;
+  let power = 0;
+  for (let i = 0; i < samples.length; i++) power += samples[i] * samples[i];
+  if (power > samples.length * (.022 * scale) ** 2) pulseJ4Hearing();
+}
+watch(avatarKind, clearJ4Hearing);
+onUnmounted(clearJ4Hearing);
 const enrolled = ref(false);
 const ownerOnly = ref(true);
 
@@ -2445,6 +2470,7 @@ async function startMic(mode: "ptt" | "listen" | "enroll"): Promise<boolean> {
     if (!micMode || ws?.readyState !== WebSocket.OPEN) return;
     if (micMode === "listen" && (playing || audioQueue.length > 0) && !(ownerOnly.value && enrolled.value)) return;
     const f32 = ev.inputBuffer.getChannelData(0);
+    if (micMode === "listen") observeJ4Input(f32, 1);
     const i16 = new Int16Array(f32.length);
     for (let i = 0; i < f32.length; i++) {
       const s = Math.max(-1, Math.min(1, f32[i]));
@@ -2458,6 +2484,7 @@ async function startMic(mode: "ptt" | "listen" | "enroll"): Promise<boolean> {
   return true;
 }
 function stopMic() {
+  clearJ4Hearing();
   micMode = null;
   try { micNode?.disconnect(); } catch {  }
   try { micCtx?.close(); } catch {  }
@@ -2487,6 +2514,8 @@ let unlistenNativeMic: (() => void) | null = null;
 async function toggleListen() {
   if (listening.value) {
     listening.value = false;
+    clearJ4Hearing();
+    if (micMode === "listen") stopMic();
     if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "set_listen", payload: { on: false } }));
     invokeNative("stop_native_mic").catch(() => {});
     unlistenNativeMic?.(); unlistenNativeMic = null;
@@ -2496,7 +2525,9 @@ async function toggleListen() {
     ensureAudio();
     unlistenNativeMic = (await safeListen<number[]>("native-mic-frame", (e) => {
       if (ws?.readyState !== WebSocket.OPEN) return;
-      ws.send(new Int16Array(e.payload).buffer);
+      const pcm = new Int16Array(e.payload);
+      observeJ4Input(pcm, 32768);
+      ws.send(pcm.buffer);
     })) ?? null;
     try { await invokeNative("start_native_mic"); }
     catch (err) {
@@ -3020,7 +3051,14 @@ onUnmounted(() => {
     <!-- ② 🎭 角色舞台：开机演出 / 主动隐藏形象 / 全屏游戏遮挡静默期间彻底卸载渲染循环，保护显卡 0% 占用 -->
     <template v-if="!petBootPlaying && !gpuPaused">
 
-    <MmdStage v-if="useLive2D && isPmxAvatar" ref="stageRef" :model-url="avatarUrl" :target="card" :bust="docked"
+    <J4Stage v-if="useLive2D && avatarKind === 'j4'" ref="stageRef" :target="card" :bust="docked"
+      :full-h="cardCfg ? cardCfg.h : winCssW * CROP_RATIO.full" :crop-h="baseH" :frame-cfg="frameCfg"
+      :recording="recording" :listening="j4Hearing" :thinking="thinking" :speaking="speaking"
+      :mouth="mouthOpen" :mouth-form="mouthForm" :speech-cadence="speechCadence" :muted="muted"
+      :interruption="j4Interrupt" :working="workBusy" :emotion="emotion" :poke-nonce="pokeNonce"
+      :idle-act="idleActNonce" :typing-beat="typingBeat" :perching="perchMode" :low-power="lowPower" />
+
+    <MmdStage v-else-if="useLive2D && isPmxAvatar" ref="stageRef" :model-url="avatarUrl" :target="card" :bust="docked"
       :full-h="cardCfg ? cardCfg.h : winCssW * CROP_RATIO.full" :crop-h="baseH"
       :mouth="mouthOpen" :mouth-visemes="mouthVisemes" :emotion="emotion" :intensity="emotionIntensity" :energy="energyValue" :mood="moodValue" :poke-nonce="pokeNonce" :poke-region="pokeRegion" :tuning="threeCfg"
       :cursor="cursorInWindow" :owner-focus="ownerFocus" :low-power="lowPower" :avatar-map="effectiveAvatarMap"

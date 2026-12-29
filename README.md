@@ -64,7 +64,7 @@ Partita 运行在你的本机电脑上，由 Tauri 2 透明桌面窗口、Vue 3 
 </p>
 
 - **动作通道仲裁**：`AttentionState`、24 小时情绪精力（`EmotionLease`）、音频口型包络（`MouthEnvelopeTracker`）和鼠标触摸事件进入 `BehaviorDirector` 生成草稿，由 `BehaviorArbiter` 与 `RealTakeoverGate` 协调通道归属，避免口型、待机和交互动作互相覆盖，最后经 `RendererBehaviorFacade` 发给前端舞台。
-- **多引擎形象支持**：默认内置原创 MIT 许可 `.iki` 形象 **`by107`**，支持导入本地 **2D 精灵表（44 槽状态机）**、**VRM（Three.js）** 和 **MMD（PMX / VMD）** 模型。仓库内也保留了 MIT 许可的 `Live2DBehaviorAdapter` 可选本地适配层（不含 Live2D 专有 SDK）。
+- **多引擎形象支持**：默认内置原创 MIT 许可 **2D 实时分层网格形象 `by107 · 冬装 J4`**（Three.js 透明画布 + 5 套手绘日常动作层 + 实时口型/凝视/物理摇曳），同时支持导入本地 **2D 精灵表（44 槽状态机）**、**VRM（Three.js）**、**MMD（PMX / VMD）** 与 `.iki` 模型。仓库内也保留了 MIT 许可的 `Live2DBehaviorAdapter` 可选本地适配层（不含 Live2D 专有 SDK）。
 - **零遮挡窗口状态机**：平时透明悬浮（`FloatingActive`，可在气泡里直接勾选待办、看天气或点审批），拖到屏幕左右边缘自动缩成贴边小窗（`EdgeDocked`），全屏工作或看片时切入静默态并交由平板副屏承接提醒（`FullscreenIdle`）。
 - **本机视觉与空间交互**：摄像头默认关闭，开启隐私模式立刻释放系统设备句柄，所有检测均在本机 CPU 完成、不上传原始画面。支持入座/离席/旁人检测、物品摆放记忆、**MediaPipe 7.5 MB 隔空手势 6 扇区轮盘（`AirRemoteDock`）**，以及不抢占键鼠焦点的 **Show-Only 透明画布标注（`OverlayApp`）**。
 
@@ -263,7 +263,7 @@ npm run tauri dev
 | 内置本地收藏库（`rana` 模块） | 本机内置 B 站扫码/抖音登录、FTS5 收藏库与笔记 | ~0.2 MB | 停止收藏同步 |
 | 智能家居 & 虚拟空间 | Home Assistant 控灯/家电与 VRChat OSC 桥接 | ~0.5 MB | 隐藏对应导航页 |
 | 视觉感知与隔空手势 | 摄像头离席/物品摆放感知与 MediaPipe 隔空手势轮盘 | ~12 MB | 隐藏「视觉与手势」导航 |
-| `by107` 独立形象资源包 | 原创默认形象的独立资源包（核心包已默认内置） | ~3 MB | 使用核心包内置版本 |
+| `by107` 独立形象资源包 | 原创形象的离线资源与图标包（核心包已默认内置冬装 J4 实时网格） | ~3 MB | 使用核心包内置版本 |
 
 #### 可选本地 AI 模型（未安装时自动回落云端或轻量方案）
 | 硬件建议 | 模型 | 体积 | 未安装时的替代方案 |
@@ -286,14 +286,14 @@ npm run tauri dev
 | --- | --- |
 | **桌面壳** | Tauri 2 (Rust) · Windows Job Object Sidecar 守护 · 系统托盘 |
 | **前端界面** | Vue 3 · TypeScript · Vite |
-| **形象渲染** | `@ikijs/engine` (`.iki`) · Three.js (`@pixiv/three-vrm` / MMD) · 2D Sprite · 可选本地 Live2D 适配 |
+| **形象渲染** | Three.js 2D 分层网格（内置冬装 J4） · VRM (`@pixiv/three-vrm`) / MMD · 2D Sprite · 可选 `.iki` / 本地 Live2D 适配 |
 | **本地服务** | Node.js 22+ · TypeScript (`tsx` / `esbuild`) · WebSocket + HTTP |
 | **存储与检索** | `better-sqlite3` (WAL) · SQLite FTS5 · 可选 `sqlite-vec` + `@huggingface/transformers` |
 | **语音与协议** | `msedge-tts` · `sherpa-onnx-node` · `@agentclientprotocol/sdk` · MCP |
 
 ```text
 .
-├── src/                  # Vue 3 前端（桌宠舞台、富气泡、OverlayApp、AirRemoteDock、6 分区控制台）
+├── src/                  # Vue 3 前端（内置冬装 J4 舞台 src/j4/、富气泡、OverlayApp、AirRemoteDock、6 分区控制台）
 ├── src-tauri/            # Tauri 2 Rust 桌面壳（透明窗口、系统托盘、Sidecar 进程树回收）
 ├── server/               # Node.js 22 本地认知服务
 │   ├── runtime/          # EventNormalizer · RuntimeStateReducer · ContextAssembler · BehaviorDirector
@@ -305,7 +305,7 @@ npm run tauri dev
 │   ├── devices/          # Playwright / MiniSkydive 桥接 · Home Assistant · 跨端协议
 │   └── gameTeammate/     # 《星露谷物语》(SMAPI) & 《Minecraft》(Mineflayer) 联机队友
 ├── shared/               # 前后端共享 WebSocket 协议与行为类型定义
-├── public/               # 静态资源与默认原创形象（public/models/by107/）
+├── public/               # 静态资源与图标（public/models/by107/）
 ├── skills/               # 外部智能体技能定义（skills/partita-context/SKILL.md）
 ├── scripts/              # 打包、模块分发、冷启动冒烟与 check:leaks 门禁脚本
 └── docs/                 # 使用说明、渠道协议、设备协议与架构图（docs/showcase/）
@@ -364,7 +364,7 @@ npm run build:modules
 <details>
 <summary><b>Q3：如何导入自己的桌宠形象？</b></summary>
 
-在控制台进入 **系统 → 形象调参**，即可导入本地 `.iki`、2D 精灵表、VRM 或 MMD 模型并调整尺寸、锚点和动作映射。如需本地加载 Live2D `.model3.json`，请按上方「可选 Live2D 支持」说明自行配置官方 SDK。
+在控制台进入 **系统 → 形象调参**，即可切换内置冬装 J4 / 云团子形象，或导入本地 2D 精灵表、VRM、MMD 与 `.iki` 模型并调整尺寸、锚点和动作映射。如需本地加载 Live2D `.model3.json`，请按上方「可选 Live2D 支持」说明自行配置官方 SDK。
 
 </details>
 
@@ -401,7 +401,7 @@ npm run build:modules
 感谢以下开源项目、工具链与研究工作为 Partita 提供了底座支持和设计启发：
 
 - **桌面框架与本地存储**：[Tauri 2](https://v2.tauri.app/)、[Vue 3](https://vuejs.org/)、[better-sqlite3](https://github.com/WiseLibs/better-sqlite3)、[sqlite-vec](https://github.com/asg017/sqlite-vec)、[Transformers.js](https://github.com/huggingface/transformers.js)（`bge-small-zh`）
-- **形象渲染与空间交互**：[`@ikijs/engine`](https://www.npmjs.com/package/@ikijs/engine)、[Three.js](https://threejs.org/)、[`@pixiv/three-vrm`](https://github.com/pixiv/three-vrm)、[`@yohawing/three-mmd-loader`](https://github.com/yohawing/three-mmd-loader)、[MediaPipe Hand Landmarker](https://developers.google.com/mediapipe)
+- **形象渲染与空间交互**：[Three.js](https://threejs.org/)（内置冬装 J4 2D 分层网格与 3D 舞台）、[`@pixiv/three-vrm`](https://github.com/pixiv/three-vrm)、[`@yohawing/three-mmd-loader`](https://github.com/yohawing/three-mmd-loader)、[`@ikijs/engine`](https://www.npmjs.com/package/@ikijs/engine)（可选导入）、[MediaPipe Hand Landmarker](https://developers.google.com/mediapipe)
 - **离线语音与音频处理**：[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)、[Silero VAD](https://github.com/snakers4/silero-vad)、[GTCRN](https://github.com/Xiaobin-Rong/gtcrn)、[3D-Speaker](https://github.com/modelscope/3D-Speaker)、[Smart Turn](https://github.com/pipecat-ai/smart-turn)、[SenseVoice](https://github.com/FunAudioLLM/SenseVoice)、[MeloTTS](https://github.com/myshell-ai/MeloTTS)、[aec3](https://crates.io/crates/aec3)、[msedge-tts](https://github.com/andresaya/msedge-tts)
 - **认知模型与代理生态**：**ACT-R** 认知架构（基底激活衰减与注意力竞争思路）、[Model Context Protocol (MCP)](https://modelcontextprotocol.io/)、[Agent Client Protocol (ACP)](https://github.com/agentclientprotocol/typescript-sdk)、[Playwright](https://playwright.dev/)、[`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh)，以及桌面视觉操控（MiniSkydive）的相关思路
 - **场景互联生态**：[Home Assistant](https://www.home-assistant.io/)、[SMAPI](https://smapi.io/)、[Mineflayer](https://github.com/PrismarineJS/mineflayer)、[VRChat OSC](https://docs.vrchat.com/docs/osc-overview)

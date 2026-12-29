@@ -64,7 +64,7 @@ The runtime splits into three tiers: multimodal and read-only ingest on the left
 </p>
 
 - **Layered Channel Ownership**: `AttentionState`, 24-hour `EmotionLease`, `MouthEnvelopeTracker`, and touch hitboxes flow into `BehaviorDirector`, are arbitrated by `BehaviorArbiter` (`ChannelOwnershipPolicy`) and `RealTakeoverGate` (`ParameterOwnershipGuard`) to prevent motion conflicts, and dispatch through `RendererBehaviorFacade`.
-- **Five Renderer Backends**: Ships with the original MIT-licensed `.iki` avatar **`by107`** and supports local **2D Sprite sheets (44-slot state machine)**, **VRM (Three.js)**, and **MMD (PMX / VMD)**. An optional MIT `Live2DBehaviorAdapter` glue interface is also provided (without proprietary Live2D SDK files).
+- **Multi-Engine Renderer Backends**: Ships with the original MIT-licensed **real-time 2D layered mesh avatar `by107 · Winter J4`** (transparent Three.js canvas + 5 hand-painted gesture layers + live lip-sync, gaze, and physics sway), and supports local **2D Sprite sheets (44-slot state machine)**, **VRM (Three.js)**, **MMD (PMX / VMD)**, and optional `.iki` imports. An optional MIT `Live2DBehaviorAdapter` glue interface is also provided (without proprietary Live2D SDK files).
 - **Zero-Occlusion Window FSM**: Stays transparent on desktop (`FloatingActive`, with interactive todo/weather/approval bubbles), docks into a slim edge tab when dragged to screen edges (`EdgeDocked`), and hands reminders off to an OLED desk screen during fullscreen focus (`FullscreenIdle`).
 - **Local-Only Vision & Spatial Controls**: The camera is off by default and releases its OS device handle immediately when Privacy Lock activates; all inference stays on local CPU with zero raw frame upload. Supports seat/away/bystander detection, item-location memory, a **7.5 MB CPU MediaPipe 6-sector air-gesture radial wheel (`AirRemoteDock`)**, and a **click-through Show-Only overlay (`OverlayApp`)** that highlights UI targets without stealing mouse focus.
 
@@ -258,14 +258,14 @@ Optional connectors and local AI weights can be installed or uninstalled on dema
 | --- | --- |
 | **Desktop Shell** | Tauri 2 (Rust) · Windows Job Object Sidecar Supervision · System Tray |
 | **Frontend** | Vue 3 · TypeScript · Vite |
-| **Avatar Rendering** | `@ikijs/engine` (`.iki`) · Three.js (`@pixiv/three-vrm` / MMD) · 2D Sprite · Optional local Live2D glue |
+| **Avatar Rendering** | Three.js 2D Layered Mesh (built-in Winter J4) · VRM (`@pixiv/three-vrm`) / MMD · 2D Sprite · Optional `.iki` / local Live2D glue |
 | **Local Runtime** | Node.js 22+ · TypeScript (`tsx` / `esbuild`) · WebSocket + HTTP |
 | **Storage & Search** | `better-sqlite3` (WAL) · SQLite FTS5 · Optional `sqlite-vec` + `@huggingface/transformers` |
 | **Voice & Protocols** | `msedge-tts` · `sherpa-onnx-node` · `@agentclientprotocol/sdk` · MCP |
 
 ```text
 .
-├── src/                  # Vue 3 frontend (pet stage, bubbles, OverlayApp, AirRemoteDock, 6-section console)
+├── src/                  # Vue 3 frontend (built-in Winter J4 stage src/j4/, bubbles, OverlayApp, AirRemoteDock, 6-section console)
 ├── src-tauri/            # Tauri 2 Rust shell (transparent window, tray, Windows Job Object cleanup)
 ├── server/               # Node.js 22 local cognitive brain
 │   ├── runtime/          # EventNormalizer · RuntimeStateReducer · ContextAssembler · BehaviorDirector
@@ -277,7 +277,7 @@ Optional connectors and local AI weights can be installed or uninstalled on dema
 │   ├── devices/          # Playwright / MiniSkydive bridges · Home Assistant · device protocol
 │   └── gameTeammate/     # Stardew Valley (SMAPI) & Minecraft (Mineflayer) co-op adapters
 ├── shared/               # Shared WebSocket protocol & behavior type definitions
-├── public/               # Static assets & original MIT avatar (public/models/by107/)
+├── public/               # Static assets & icons (public/models/by107/)
 ├── skills/               # External agent skill manifest (skills/partita-context/SKILL.md)
 ├── scripts/              # Packaging, module builder, smoke tests & check:leaks gate
 └── docs/                 # User guide, protocols & 8 architecture figures (docs/showcase/)
@@ -331,7 +331,7 @@ From the earliest prototype to this cross-device release, Partita was built side
 Thanks to the open-source projects, toolchains, and cognitive research that power or inspired Partita:
 
 - **Desktop & Storage**: [Tauri 2](https://v2.tauri.app/), [Vue 3](https://vuejs.org/), [better-sqlite3](https://github.com/WiseLibs/better-sqlite3), [sqlite-vec](https://github.com/asg017/sqlite-vec), [Transformers.js](https://github.com/huggingface/transformers.js) (`bge-small-zh`)
-- **Embodiment & Spatial I/O**: [`@ikijs/engine`](https://www.npmjs.com/package/@ikijs/engine), [Three.js](https://threejs.org/), [`@pixiv/three-vrm`](https://github.com/pixiv/three-vrm), [`@yohawing/three-mmd-loader`](https://github.com/yohawing/three-mmd-loader), [MediaPipe Hand Landmarker](https://developers.google.com/mediapipe)
+- **Embodiment & Spatial I/O**: [Three.js](https://threejs.org/) (built-in Winter J4 2D mesh rig & 3D stage), [`@pixiv/three-vrm`](https://github.com/pixiv/three-vrm), [`@yohawing/three-mmd-loader`](https://github.com/yohawing/three-mmd-loader), [`@ikijs/engine`](https://www.npmjs.com/package/@ikijs/engine) (optional import), [MediaPipe Hand Landmarker](https://developers.google.com/mediapipe)
 - **Offline Voice & Audio**: [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), [Silero VAD](https://github.com/snakers4/silero-vad), [GTCRN](https://github.com/Xiaobin-Rong/gtcrn), [3D-Speaker](https://github.com/modelscope/3D-Speaker), [Smart Turn](https://github.com/pipecat-ai/smart-turn), [SenseVoice](https://github.com/FunAudioLLM/SenseVoice), [MeloTTS](https://github.com/myshell-ai/MeloTTS), [aec3](https://crates.io/crates/aec3), [msedge-tts](https://github.com/andresaya/msedge-tts)
 - **Cognitive Architecture & Agent Protocols**: **ACT-R** cognitive architecture (base-level activation decay & attention competition), [Model Context Protocol (MCP)](https://modelcontextprotocol.io/), [Agent Client Protocol (ACP)](https://github.com/agentclientprotocol/typescript-sdk), [Playwright](https://playwright.dev/), [`@deepseek-ai/dsh`](https://www.npmjs.com/package/@deepseek-ai/dsh), and desktop visual-agent ideas (MiniSkydive)
 - **Environment & Co-op Ecosystem**: [Home Assistant](https://www.home-assistant.io/), [SMAPI](https://smapi.io/), [Mineflayer](https://github.com/PrismarineJS/mineflayer), [VRChat OSC](https://docs.vrchat.com/docs/osc-overview)

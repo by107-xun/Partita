@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
 import type { AvatarSettings, DesktopCommandPayload, MetaSettingsView, PersonaCard, TtsConfig } from "../../shared/protocol";
+import { J4_AVATAR } from "../../shared/j4Avatar";
 import { VOICES } from "../../shared/protocol";
 import {
   clearSelfControlUndoStackForTest,
@@ -171,8 +172,8 @@ describe("🎛 SelfControlRegistry & Dispatcher", () => {
     const r1 = await executeSelfControlTurn("换成by107", { isOwnerConfirmed: true, deps: m.deps });
     assert.equal(r1.handled, true);
     assert.deepEqual(r1.executedIds, ["avatar.switch"]);
-    assert.equal(m.state().avatar.current, "/models/by107/by107.iki");
-    assert.equal(m.state().appliedAvatarUrl, "/models/by107/by107.iki");
+    assert.equal(m.state().avatar.current, J4_AVATAR.url);
+    assert.equal(m.state().appliedAvatarUrl, J4_AVATAR.url);
 
     const r2 = await executeSelfControlTurn("把形象换成星核团子", { isOwnerConfirmed: true, deps: m.deps });
     assert.equal(r2.handled, true);
@@ -253,7 +254,7 @@ describe("🎛 SelfControlRegistry & Dispatcher", () => {
     assert.equal(judgeCalls, 1);
     assert.equal(r.handled, true);
     assert.deepEqual(r.executedIds, ["avatar.switch", "window.resize", "activity.level"]);
-    assert.equal(m.state().avatar.current, "/models/by107/by107.iki");
+    assert.equal(m.state().avatar.current, J4_AVATAR.url);
     assert.deepEqual(m.state().desktopCmds.at(-1), { action: "resize", mode: "bigger" });
     assert.equal(m.state().avatar.actionPolicy.mode, "active");
     assert.equal(selfControlUndoDepth(), 1);

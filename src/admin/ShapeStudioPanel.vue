@@ -1,8 +1,9 @@
 <script setup lang="ts">
 
-import { defineAsyncComponent, onMounted, watch } from "vue";
+import { defineAsyncComponent, onMounted, ref, watch } from "vue";
 import type { ServerToClient } from "../../shared/protocol";
 import { SPRITE_PACK_TIERS } from "../../shared/embodiment/SpritePrompts";
+import { avatarSettings, pushCurrent } from "../avatarSettings";
 import { avatarKindOf } from "../avatarKind";
 import { POSTURE_PARAMS, SWAY_SOURCE_PROCEDURAL } from "../avatarTuning";
 import UiIcon from "../components/UiIcon.vue";
@@ -11,6 +12,7 @@ import { useShapeStudio } from "./useShapeStudio";
 import { useShapeMotionWorkshop } from "./useShapeMotionWorkshop";
 
 const Live2DStage = defineAsyncComponent(() => import("../Live2DStage.vue"));
+const J4Stage = defineAsyncComponent(() => import("../J4Stage.vue"));
 const IkiStage = defineAsyncComponent(() => import("../IkiStage.vue"));
 const ThreeStage = defineAsyncComponent(() => import("../ThreeStage.vue"));
 const MmdStage = defineAsyncComponent(() => import("../MmdStage.vue"));
@@ -80,6 +82,7 @@ const {
   previewUrl,
   isPreviewLive2D,
   isPreviewIki,
+  isPreviewJ4,
   isPreviewThree,
   isPreviewPmx,
   isPreviewSprite,
@@ -391,6 +394,11 @@ watch(() => props.connected, (ok) => {
 });
 
 defineExpose({ handleMessage, onActivated });
+const j4States = ["待机", "倾听", "思考", "回答"] as const;
+const j4State = ref<typeof j4States[number]>("待机");
+const j4Bust = ref(false);
+const j4Poke = ref(0);
+watch(previewUrl, () => { j4State.value = "待机"; j4Bust.value = false; });
 </script>
 
 <template>
@@ -411,6 +419,9 @@ defineExpose({ handleMessage, onActivated });
             <select class="avatar-sel" v-model="previewUrl" aria-label="选择要调参的形象">
               <option v-for="o in tunableAvatarOpts" :key="o.url" :value="o.url">{{ o.label }}</option>
             </select>
+            <button type="button" class="wx-btn sm primary" :disabled="!connected || avatarSettings.current === previewUrl" @click="pushCurrent(previewUrl)">
+              {{ avatarSettings.current === previewUrl ? '当前桌宠' : '设为桌宠' }}
+            </button>
             <input ref="importInput" class="import-file" type="file" webkitdirectory multiple @change="onImportFolder" />
             <input ref="ikiInput" class="import-file" type="file" accept=".iki,.iki.json,application/json" @change="onIkiFile" />
             <button class="wx-btn sm" :disabled="importBusy" @click="chooseImportFolder">
@@ -680,7 +691,7 @@ defineExpose({ handleMessage, onActivated });
           <div v-if="previewHasBody" class="at-card shape-knobs" :class="{ 'three-knobs': isPreviewThree || isPreviewPmx }">
             <!-- 顶部分层切换栏（2D 差分立绘仅需基础调参，直接隐藏高级栏） -->
             <div class="shape-mode-bar">
-              <nav v-if="!isPreviewSprite && !isPreviewIki" class="at-seg" role="tablist">
+              <nav v-if="!isPreviewSprite && !isPreviewIki && !isPreviewJ4" class="at-seg" role="tablist">
                 <button type="button" class="at-seg-btn" :class="{ on: shapeMode === 'basic' }" @click="shapeMode = 'basic'">
                   <UiIcon name="sliders" :size="13" /> 基础调参
                 </button>
@@ -688,9 +699,9 @@ defineExpose({ handleMessage, onActivated });
                   <UiIcon name="wrench" :size="13" /> 高级映射与排障
                 </button>
               </nav>
-              <span v-else class="shape-kind-title">{{ isPreviewIki ? 'Iki 单文件 2D 骨骼调参' : '2D 差分立绘调参' }}</span>
+              <span v-else class="shape-kind-title">{{ isPreviewJ4 ? '冬装 J4 · 取景与动作' : isPreviewIki ? 'Iki 单文件 2D 骨骼调参' : '2D 差分立绘调参' }}</span>
               <span class="at-pill">
-                {{ isPreviewLive2D ? 'Live2D' : isPreviewIki ? 'Iki · 2D 骨骼' : isPreviewPmx ? 'MMD · PMX' : isPreviewThree ? '3D · VRM/GLB' : '2D 差分' }}
+                {{ isPreviewJ4 ? 'J4 · 冬装' : isPreviewLive2D ? 'Live2D' : isPreviewIki ? 'Iki · 2D 骨骼' : isPreviewPmx ? 'MMD · PMX' : isPreviewThree ? '3D · VRM/GLB' : '2D 差分' }}
               </span>
             </div>
 
@@ -1024,7 +1035,7 @@ defineExpose({ handleMessage, onActivated });
             </template>
 
             <!-- ============ 1.5 Iki 单文件 2D 骨骼形象 ============ -->
-            <template v-if="isPreviewIki">
+            <template v-if="isPreviewIki || isPreviewJ4">
               <div class="shape-sec">
                 <div class="shape-sec-head">
                   <h3 class="knob-grp">取景（大小 / 位置）</h3>
@@ -1048,9 +1059,21 @@ defineExpose({ handleMessage, onActivated });
                 </div>
                 <label class="knob-row">宽<input type="range" min="180" max="900" step="10" :value="cardCfg.w" @input="onCardWInput(+($event.target as HTMLInputElement).value)"><span class="knob-val">{{ cardCfg.w }}</span></label>
                 <label class="knob-row">高<input type="range" min="240" max="1100" step="10" :value="cardCfg.h" @input="onCardHInput(+($event.target as HTMLInputElement).value)"><span class="knob-val">{{ cardCfg.h }}</span></label>
-                <p class="knob-hint">Iki 模型为单文件开源 2D 骨骼，自带头发/饰品物理链、眨眼、视线跟随与口型同步；未启用时不占用额外内存或显存。</p>
+                <p v-if="isPreviewIki" class="knob-hint">Iki 模型为单文件开源 2D 骨骼，自带头发/饰品物理链、眨眼、视线跟随与口型同步；未启用时不占用额外内存或显存。</p>
               </div>
-
+            </template>
+            <template v-if="isPreviewJ4">
+              <div class="shape-sec">
+                <h3 class="knob-grp">试演对话</h3>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <button v-for="item in j4States" :key="item" type="button" class="wx-btn sm" :class="{ primary: j4State === item }" @click="j4State = item">{{ item }}</button>
+                  <button type="button" class="wx-btn sm" @click="j4State = '待机'; j4Poke++">试摸头</button>
+                  <button type="button" class="wx-btn sm" @click="j4Bust = !j4Bust">{{ j4Bust ? '退出小头像' : '预览小头像' }}</button>
+                </div>
+                <p class="knob-hint">回答时点倾听可试打断。这里用无声口型预览，设为桌宠后口型跟随实际播音。</p>
+              </div>
+            </template>
+            <template v-if="isPreviewIki">
               <div class="shape-sec">
                 <div class="shape-sec-head">
                   <h3 class="knob-grp">待机悠摆（幅度 / 节奏）</h3>
@@ -1491,7 +1514,7 @@ defineExpose({ handleMessage, onActivated });
             </details>
 
             <!-- 通用高级项：语义动作绑定（Live2D / 3D / MMD 在高级页按需展开） -->
-            <details v-if="!isPreviewSprite && !isPreviewIki && shapeMode === 'advanced'" class="shape-adv-box">
+            <details v-if="!isPreviewSprite && !isPreviewIki && !isPreviewJ4 && shapeMode === 'advanced'" class="shape-adv-box">
               <summary><span>语义动作绑定</span><small>{{ bindableClips.length }} 个可绑片段</small></summary>
               <div class="shape-adv-body sem-bind">
                 <p class="knob-hint" style="margin-top:0">
@@ -1594,6 +1617,9 @@ defineExpose({ handleMessage, onActivated });
               <div class="card-rz" @pointerdown="cardRzDown" @pointermove="cardRzMove" @pointerup="cardRzUp" title="拖动改卡片大小"></div>
               <Live2DStage v-if="isPreviewLive2D" ref="stageRef" class="admin-stage" :model-url="previewUrl" :target="previewBox" :mouth="0" :emotion="postureEmotion"
                            :mood="0" :crop-h="cardCfg.h" :full-h="previewFullH" :avatar-map="previewAvatarMap" :sway-cfg="swayCfg" :frame-cfg="frameCfg" :posture-cfg="postureCfg" :hide-parts="hideParts" :flash-part-id="flashPartId" :exclude-motions="excludeM" />
+              <J4Stage v-else-if="isPreviewJ4" ref="stageRef" preview :target="previewBox" :bust="j4Bust"
+                       :frame-cfg="frameCfg" :full-h="previewFullH" :crop-h="cardCfg.h" :poke-nonce="j4Poke"
+                       :recording="j4State === '倾听'" :thinking="j4State === '思考'" :speaking="j4State === '回答'" />
               <IkiStage v-else-if="isPreviewIki" ref="stageRef" class="admin-stage" :model-url="previewUrl" :target="previewBox" :bust="previewIkiBust"
                         :mouth="previewIkiSpeaking ? 0.72 : 0" :emotion="postureEmotion" :mood="0" :crop-h="cardCfg.h" :full-h="previewFullH"
                         :poke-nonce="previewIkiPoke" :idle-act="previewIkiIdleAct" :cursor="previewSpriteCursor" :frame-cfg="frameCfg" :sway-cfg="swayCfg" />

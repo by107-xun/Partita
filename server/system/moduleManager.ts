@@ -268,7 +268,7 @@ export const MODULE_CATALOG: readonly ModuleSpec[] = [
     id: "avatar-by107-full",
     layer: "connection",
     name: "by107 独立形象资源包",
-    summary: "原创形象 by107 的独立资源包（核心安装包已默认内置，此项用于手动重装或离线更新）。",
+    summary: "原创形象 by107 的独立资源包（核心安装包已默认内置冬装 J4 实时网格，此项用于手动重装或离线更新）。",
     approxMb: 3,
     license: "自有原创（by107）",
     runtimePkgId: "avatar-by107-full",

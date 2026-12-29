@@ -1,3 +1,4 @@
+import { J4_AVATAR } from "../../shared/j4Avatar";
 import {
   AVATAR_PORT,
   VOICES,
@@ -48,7 +49,7 @@ export interface AvatarCatalogItem {
 }
 
 export const BUILTIN_AVATARS: readonly AvatarCatalogItem[] = [
-  { label: "by107（默认）", url: "/models/by107/by107.iki", builtin: true },
+  { label: `${J4_AVATAR.label}（默认）`, url: J4_AVATAR.url, builtin: true },
   { label: "云团子（2D互动示例）", url: "builtin://mochi/sprite.json", builtin: true },
 ];
 
