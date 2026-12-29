@@ -1,5 +1,5 @@
 import type { JudgeChat } from "./judge/JudgeChat";
-import { appMd, appMdHm } from "./timezone";
+import { appDayKey, appMd, appMdHm } from "./timezone";
 
 export interface TodoForSame {
   what: string;
@@ -50,7 +50,7 @@ export const SAME_TODO_SYSTEM = `你在帮一个人整理待办：判断【新�
 课堂/群聊里先记下的某门课作业或项目，后来教务/学习平台（如学习通/雨课堂等）又发了同一门课的作业通知 → 是同一件事。
 群聊里先记下的「查看/打开/填写某群里的小程序/文档/问卷」占位待办，后来通过截图或看屏读出该小程序里的具体任务与截止时间 → 是同一件事（合并升级，不要另建一条）。
 同一会话短时间内（几分钟到半小时内）先泛说一件事、紧接着把同一件事具体细化到地点或具体分工（如先说「一起打扫卫生」，紧接着说「去某处擦剩下的玻璃」；先说「聊聊方案」，接着说「看第二页预算」）→ 是同一件事。
-两个人各托他办一件同类的事（哪怕都是同一天办同类物件，如甲托办甲的报销单/快递/签字，乙另托送乙桌上的报销单/快递/签字，只要托办人或物件来源不同就得办两份）、同一个人交代的两件不同的事、同一门课的不同场次或不同性质活动（如签到/考勤/点名/投票/抢答 vs 作业/项目/汇报/考试，或平时作业 vs 考试）、去同一个地方办不同的事、同一个活动里要另外做的准备（带东西、交材料、填表、交钱）跟到场本身 → 不是。拿不准就答 0。只输出 JSON：{"same": 编号}，没有同一件事就是 {"same": 0}。`;
+两个人各托他办一件同类的事（哪怕都是同一天办同类物件，如甲托办甲的报销单/快递/签字，乙另托送乙桌上的报销单/快递/签字，只要托办人或物件来源不同就得办两份）、同一个人交代的两件不同的事、同一门课的不同场次或不同性质活动（如签到/考勤/点名/投票/抢答 vs 作业/项目/汇报/考试，或平时作业 vs 考试）、排班表/巡考表/考试安排里不同日期或不同场次的班次（如 1月4日 14:00 场次 vs 1月6日 9:00 场次）、去同一个地方办不同的事、同一个活动里要另外做的准备（带东西、交材料、填表、交钱）跟到场本身 → 不是。拿不准就答 0。只输出 JSON：{"same": 编号}，没有同一件事就是 {"same": 0}。`;
 
 export const SAME_CHAT_SYSTEM = `同一段微信聊天被读了两遍（一遍是手机截图，一遍是聊天记录本身），各抽出了一条待办。判断这两条是不是在说【同一项事情】（同一个申请 / 同一份材料 / 同一个活动 / 同一件差事）。
 一条写「去问谁」「先准备什么」、一条写「几号前办完」，只要是同一项事情 → 是。说的是两项不同的事情（一个报名、一个交作业）→ 不是。
@@ -304,6 +304,18 @@ export function distinctCourseActivityConflict(fresh: TodoForSame, cand: TodoFor
   return (a === "checkin" && b === "deliverable") || (a === "deliverable" && b === "checkin");
 }
 
+const RESCHEDULE_PHRASE_RE = /(?:改到|改成|改在|改为|改期|推迟|顺延|延后|延到|挪到|换到|调到|调整到|提前到)/;
+
+export function distinctScheduledSessionConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
+  if (!fresh.dueAt || !cand.dueAt) return false;
+  if (fresh.dayOnly || cand.dayOnly) return false;
+  if (RESCHEDULE_PHRASE_RE.test(fresh.quote ?? "") || RESCHEDULE_PHRASE_RE.test(fresh.what ?? "")) return false;
+  const ta = Date.parse(fresh.dueAt);
+  const tb = Date.parse(cand.dueAt);
+  if (!Number.isFinite(ta) || !Number.isFinite(tb)) return false;
+  return appDayKey(ta) !== appDayKey(tb);
+}
+
 export interface ChatPick { what: string; quote: string; mine: boolean; when?: string; clock?: string; dueAt?: string; dayOnly?: boolean; atMs?: number; file?: string }
 export type PoolRef = { kind: "todo"; id: number } | { kind: "offer"; offerId?: number; itemIdx?: number } | { kind: "pick"; i: number };
 
@@ -330,16 +342,30 @@ export async function planPicks<P extends ChatPick>(
     }
     if (hit?.ref.kind === "pick") {
       const j = hit.ref.i;
+      const cur = kept[j];
+      const freshDue = p.dueAt && !p.clock ? { dueAt: p.dueAt, dayOnly: !!p.dayOnly } : {};
+      if (distinctScheduledSessionConflict({ what: p.what, quote: p.quote, ...freshDue }, { what: cur.what, quote: cur.quote, dueAt: cur.dueAt, dayOnly: cur.dayOnly })) {
+        all.push({ what: p.what, quote: p.quote, ...(from ? { from } : {}), ...(p.atMs ? { said: appMdHm(p.atMs) } : {}), ...freshDue, ref: { kind: "pick", i: kept.length } });
+        kept.push(p);
+        continue;
+      }
       kept[j] = {
-        ...kept[j],
-        quote: `${kept[j].quote}；${p.quote}`,
-        ...(kept[j].when || !p.when ? {} : { when: p.when }),
-        ...(kept[j].dueAt || !p.dueAt ? {} : { dueAt: p.dueAt, ...(p.dayOnly !== undefined ? { dayOnly: p.dayOnly } : {}) }),
-        ...(kept[j].file || !p.file ? {} : { file: p.file }),
+        ...cur,
+        quote: `${cur.quote}；${p.quote}`,
+        ...(cur.when || !p.when ? {} : { when: p.when }),
+        ...(cur.dueAt || !p.dueAt ? {} : { dueAt: p.dueAt, ...(p.dayOnly !== undefined ? { dayOnly: p.dayOnly } : {}) }),
+        ...(cur.file || !p.file ? {} : { file: p.file }),
       };
       continue;
     }
-    all.push({ what: p.what, quote: p.quote, ref: { kind: "pick", i: kept.length } });
+    all.push({
+      what: p.what,
+      quote: p.quote,
+      ...(from ? { from } : {}),
+      ...(p.atMs ? { said: appMdHm(p.atMs) } : {}),
+      ...(p.dueAt && !p.clock ? { dueAt: p.dueAt, dayOnly: !!p.dayOnly } : {}),
+      ref: { kind: "pick", i: kept.length },
+    });
     kept.push(p);
   }
   return { kept, toTodo, dropped };

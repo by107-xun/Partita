@@ -511,4 +511,41 @@ test("🏫 「下节课汇报 / 下次课小测 / 下周四某课汇报」精准
 
   assert.equal(resolveScheduleAnchorTime("下周汇报", "下周汇报", thu1519, { timetable: tt, calendar: [] }, thu1519), null);
   assert.equal(resolveScheduleAnchorTime("下节课汇报", "下节课汇报", fri1520, { timetable: tt, calendar: [] }, fri1520), null);
+
+  // 来源群匹配课表课程时，即使消息在非上课日发送、正文未重复课程名，也能按课表落定下节课时间
+  const friNight = Date.parse("2026-12-25T20:00:00+08:00");
+  const fromCourseGroup = resolveScheduleAnchorTime(
+    "下次课携带电脑按时上课完成第三次随堂作业",
+    "@所有人 各位同学，下次课完成第三次随堂作业，请大家携带电脑，按时上课",
+    friNight,
+    { timetable: tt, calendar: [] },
+    friNight,
+    { source: "微信群「应用统计学」" },
+  );
+  assert.ok(fromCourseGroup, "来源课程群应能锚定下节课时间");
+  assert.equal(fromCourseGroup.matchedTitle, "应用统计学1班");
+  assert.equal(appDayKey(Date.parse(fromCourseGroup.dueAt)), "2026-12-31");
+  assert.equal(appHm(Date.parse(fromCourseGroup.dueAt)), "13:30");
+
+  const multiSessionCarry = resolveScheduleAnchorTime(
+    "后面的课程均携带电脑完成随堂作业",
+    "请大家在后面的课程中均携带电脑，以便完成随堂作业",
+    thu1519,
+    { timetable: tt, calendar: [] },
+    thu1519,
+    { source: "微信群「应用统计学」" },
+  );
+  assert.ok(multiSessionCarry, "「后面的课程均携带电脑」应落定到下一次上课时间");
+  assert.equal(appDayKey(Date.parse(multiSessionCarry.dueAt)), "2026-12-31");
+
+  const pktCourse = buildGroundingPacket({
+    from: "微信群「应用统计学」",
+    text: "@所有人 下次课携带电脑",
+    atMs: friNight,
+    now: friNight,
+    privacyEnabled: false,
+    deps: { timetable: tt, calendar: [], timedTodos: [], nearbyCandidates: [] },
+  });
+  const todoBlock = formatGroundingForPrompt(pktCourse, "todo");
+  assert.match(todoBlock, /当前会话群归属：该群对应主人课表中的在修课程「应用统计学1班」/);
 });

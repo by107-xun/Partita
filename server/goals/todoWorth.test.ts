@@ -133,3 +133,19 @@ test("📝 跨天长上下文超过 8 句时保住主题文件与主人参与锚
   assert.deepEqual(res.doubt, []);
   assert.deepEqual(refs, ["15:30参加年会合唱排练"]);
 });
+
+test("📝 记不记：透传课程群归属背景给复核器，避免把在修课程群的 @所有人 硬要求误判为无关", async () => {
+  let seen = "";
+  const r = await splitByWorth(
+    async (q) => {
+      seen = q.user;
+      return '{"keep":true}';
+    },
+    [{ what: "下次课携带电脑完成第三次随堂作业", quote: "@所有人 各位同学，下次课完成第三次随堂作业，请大家携带电脑", mine: false }],
+    "微信群「企业经营实务」",
+    [],
+    { groupContext: "该群对应主人课表中的在修课程「企业经营实务1班」（每周二 13:30-15:10）" },
+  );
+  assert.equal(r.keep.length, 1);
+  assert.match(seen, /群归属：该群对应主人课表中的在修课程「企业经营实务1班」/);
+});

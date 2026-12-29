@@ -12,6 +12,7 @@ import { appAtDayKey, appDayKey, appHm, appParts } from "../timezone";
 import { openTodos, type TodoRow } from "../todos";
 import { getCachedWeather, type WeatherSnapshot } from "../weather";
 import { sharesConcreteTopic } from "./chatFollowup";
+import { matchesCourseName, normCourseGroupToken } from "./collectiveRelevance";
 import { ledgerFromTodo, slotDisplayLabel } from "./taskDivision";
 import { findEntitiesInText, queryRelatedCurrentEdges } from "../memory/entityGraph";
 
@@ -44,6 +45,94 @@ export interface ActionablePrepCard {
 const HORIZON_MS = 36 * 3_600_000;
 const CLASS_HORIZON_MS = 18 * 3_600_000;
 const OVERDUE_GRACE_MS = 30 * 60_000;
+const COURSE_CLUE_LOOKBACK_MS = 16 * 86_400_000;
+const GENERAL_CLUE_LOOKBACK_MS = 48 * 3_600_000;
+
+const COURSE_CLUE_ACTIONABLE_RE =
+  /(?:携带|带电脑|自带|带好|带齐|自备|随堂|作业|小测|测验|考试|考核|综述|汇报|答辩|点名|签到|考勤|调课|补课|停课|换教室|改到.{0,8}教室|教室|手写|纸质|材料|PPT|实验服|按时上课|准时上课|@所有人|@全体成员|各位同学|下次课|下节课|后面的课程)/i;
+const COURSE_CLUE_CARRY_OR_URGENT_RE =
+  /(?:携带(?:电脑|笔记本|证件|校园卡|身份证|准考证|纸质|材料|实验服|文具)|(?:请|记得|务必|均|都|自带|自备).{0,8}(?:带|携带)(?:好|齐)?(?:电脑|笔记本|校园卡|身份证|准考证|纸质|实验服)|随堂(?:作业|测|考核)|手写作业|调课|补课|停课|换教室|改到.{0,8}教室|提前\d+分钟|小测|期末|期中|考试)/i;
+const NON_COURSE_SYSTEM_NOTIFY_RE =
+  /(?:奖学金|银行限额|卡号|开户行|联行号|取件码|快递|驿站|菜鸟|验证码|动态码|账单|话费|还款|余额|外卖|美团|饿了么|滴滴|打车|高德)/;
+const GENERIC_COURSE_BIGRAMS = new Set([
+  "管理", "实务", "系统", "政策", "技术", "分析", "研究", "学术", "信息", "学生",
+  "课程", "专题", "实训", "实验", "写作", "英语", "方法", "导论", "概论", "原理",
+  "基础", "应用", "理论", "综合", "医学", "医药", "卫生", "企业", "社会", "经济",
+  "法律", "法规", "科学", "工程", "辅助", "设计", "程序", "中国", "特色", "现代",
+]);
+const SYSTEM_NOTIFY_SOURCE_RE = /^(?:信息|短信|通知|系统通知|手机通知)$/;
+
+export function matchesCoursePrepClue(
+  obs: { fromMs: number; sourceLabel: string; statement: string },
+  course: string,
+  now: number,
+): { matched: boolean; byCourseGroup: boolean; actionable: boolean; carryOrUrgent: boolean } {
+  const stmt = obs.statement.replace(/\s+/g, " ").trim();
+  if (!stmt || stmt.length < 6) {
+    return { matched: false, byCourseGroup: false, actionable: false, carryOrUrgent: false };
+  }
+  if (NON_COURSE_SYSTEM_NOTIFY_RE.test(stmt)) {
+    return { matched: false, byCourseGroup: false, actionable: false, carryOrUrgent: false };
+  }
+  const ageMs = now - obs.fromMs;
+  if (ageMs < -60_000 || ageMs > COURSE_CLUE_LOOKBACK_MS) {
+    return { matched: false, byCourseGroup: false, actionable: false, carryOrUrgent: false };
+  }
+  const actionable = COURSE_CLUE_ACTIONABLE_RE.test(stmt);
+  const carryOrUrgent = COURSE_CLUE_CARRY_OR_URGENT_RE.test(stmt);
+  const byCourseGroup = matchesCourseName(obs.sourceLabel, [course]);
+
+  if (byCourseGroup) {
+    const bareBody = stmt
+      .replace(/^[^：:\n]{1,28}[：:]\s*/, "")
+      .replace(/@(?:所有人|全体成员|全体)\s*/g, "")
+      .trim();
+    if (bareBody.length < 4) {
+      return { matched: false, byCourseGroup: true, actionable: false, carryOrUrgent: false };
+    }
+    if (actionable) {
+      return { matched: true, byCourseGroup: true, actionable: true, carryOrUrgent };
+    }
+    if (ageMs <= GENERAL_CLUE_LOOKBACK_MS && /(?:通知|提醒|注意|地点|时间|老师|助教|提交|要求|说明)/.test(bareBody)) {
+      return { matched: true, byCourseGroup: true, actionable: false, carryOrUrgent: false };
+    }
+    return { matched: false, byCourseGroup: true, actionable: false, carryOrUrgent: false };
+  }
+
+  if (ageMs > GENERAL_CLUE_LOOKBACK_MS) {
+    return { matched: false, byCourseGroup: false, actionable, carryOrUrgent };
+  }
+  const core = normCourseGroupToken(course);
+  if (core.length < 3) {
+    return { matched: false, byCourseGroup: false, actionable, carryOrUrgent };
+  }
+  const flatStmt = stmt.replace(/[\s\-—_·:：,，。！？!?/\\]+/g, "").toLowerCase();
+  if (flatStmt.includes(core)) {
+    return { matched: true, byCourseGroup: false, actionable, carryOrUrgent };
+  }
+  if (SYSTEM_NOTIFY_SOURCE_RE.test(obs.sourceLabel.trim())) {
+    return { matched: false, byCourseGroup: false, actionable, carryOrUrgent };
+  }
+  const zhRuns = core.match(/[\u4e00-\u9fff]{2,}/g) ?? [];
+  const allGrams = new Set<string>();
+  const specificGrams = new Set<string>();
+  for (const run of zhRuns) {
+    for (let i = 0; i + 2 <= run.length; i++) {
+      const bg = run.slice(i, i + 2);
+      allGrams.add(bg);
+      if (!GENERIC_COURSE_BIGRAMS.has(bg)) specificGrams.add(bg);
+    }
+  }
+  let hits = 0;
+  let specificHits = 0;
+  for (const bg of allGrams) {
+    if (!flatStmt.includes(bg)) continue;
+    hits++;
+    if (specificGrams.has(bg)) specificHits++;
+  }
+  const matched = hits >= 2 && (specificHits >= 1 || hits >= 3);
+  return { matched, byCourseGroup: false, actionable, carryOrUrgent };
+}
 
 const EXAM_RE = /考试|笔试|面试|答辩|考核|测验|机考/;
 const MEETING_RE = /开会|会议|例会|组会|研讨会|峰会|报告会|汇报|讲座|论坛|上课|实训/;
@@ -92,6 +181,7 @@ export interface PrepCardDeps {
   privacy?: boolean;
   readyFilesLookup?: (topic: string, askAt: number, now: number) => Array<{ name: string; path: string; mtime: number }>;
   recentObsLookup?: (now: number) => Array<{ fromMs: number; sourceLabel: string; statement: string }>;
+  courseObsLookup?: (now: number) => Array<{ fromMs: number; sourceLabel: string; statement: string }>;
   sessionsLookup?: () => readonly SessionRecord[];
 }
 
@@ -155,14 +245,39 @@ export function buildActionablePrepCards(deps: PrepCardDeps = {}): ActionablePre
     : deps.recentObsLookup
       ? deps.recentObsLookup(now)
       : observedReady()
-        ? listObserved({ sinceMs: now - 48 * 3_600_000, limit: 200 })
-            .filter((it) => it.fromMs >= now - 48 * 3_600_000)
+        ? listObserved({ sinceMs: now - GENERAL_CLUE_LOOKBACK_MS, limit: 200 })
+            .filter((it) => it.fromMs >= now - GENERAL_CLUE_LOOKBACK_MS)
             .map((it) => ({
               fromMs: it.fromMs,
               sourceLabel: it.sourceLabel || it.channel,
               statement: it.statement,
             }))
         : [];
+  const courseObs = priv
+    ? []
+    : deps.courseObsLookup
+      ? deps.courseObsLookup(now)
+      : deps.recentObsLookup
+        ? recentObs
+        : observedReady()
+          ? (() => {
+              const merged = [...recentObs];
+              const seen = new Set(merged.map((o) => `${o.fromMs}|${o.sourceLabel}|${o.statement.slice(0, 32)}`));
+              for (const it of listObserved({ channel: "chat", sinceMs: now - COURSE_CLUE_LOOKBACK_MS, limit: 600 })) {
+                if (it.fromMs < now - COURSE_CLUE_LOOKBACK_MS) continue;
+                const item = {
+                  fromMs: it.fromMs,
+                  sourceLabel: it.sourceLabel || it.channel,
+                  statement: it.statement,
+                };
+                const key = `${item.fromMs}|${item.sourceLabel}|${item.statement.slice(0, 32)}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                merged.push(item);
+              }
+              return merged;
+            })()
+          : recentObs;
   const allSessions: readonly SessionRecord[] = priv
     ? []
     : deps.sessionsLookup
@@ -283,6 +398,7 @@ export function buildActionablePrepCards(deps: PrepCardDeps = {}): ActionablePre
       const stmt = obs.statement.replace(/\s+/g, " ").trim();
       if (!stmt || stmt.length < 6) continue;
       if (t.originNote && t.originNote.includes(stmt.slice(0, 20))) continue;
+      if (NON_COURSE_SYSTEM_NOTIFY_RE.test(stmt) && !NON_COURSE_SYSTEM_NOTIFY_RE.test(t.what)) continue;
       if (sharesConcreteTopic(stmt, t.what)) {
         recentClues.push({ atMs: obs.fromMs, source: obs.sourceLabel, text: stmt.slice(0, 88) });
         checklist.push({ kind: "clue", status: "info", text: `近期补充（${obs.sourceLabel}）：${stmt.slice(0, 56)}` });
@@ -381,14 +497,27 @@ export function buildActionablePrepCards(deps: PrepCardDeps = {}): ActionablePre
     }
 
     const recentClues: ActionablePrepCard["recentClues"] = [];
-    for (const obs of recentObs) {
+    const matchedCourseObs = courseObs
+      .map((obs) => ({ obs, hit: matchesCoursePrepClue(obs, cls.entry.course, now) }))
+      .filter((x) => x.hit.matched)
+      .sort((a, b) =>
+        Number(b.hit.carryOrUrgent) - Number(a.hit.carryOrUrgent)
+        || Number(b.hit.byCourseGroup) - Number(a.hit.byCourseGroup)
+        || b.obs.fromMs - a.obs.fromMs,
+      );
+    const seenClueTexts = new Set<string>();
+    for (const { obs, hit } of matchedCourseObs) {
       if (recentClues.length >= 2) break;
       const stmt = obs.statement.replace(/\s+/g, " ").trim();
-      if (!stmt || stmt.length < 6) continue;
-      if (sharesConcreteTopic(stmt, cls.entry.course)) {
-        recentClues.push({ atMs: obs.fromMs, source: obs.sourceLabel, text: stmt.slice(0, 88) });
-        checklist.push({ kind: "clue", status: "info", text: `课前提醒（${obs.sourceLabel}）：${stmt.slice(0, 56)}` });
-      }
+      const dedupKey = stmt.slice(0, 32);
+      if (seenClueTexts.has(dedupKey)) continue;
+      seenClueTexts.add(dedupKey);
+      recentClues.push({ atMs: obs.fromMs, source: obs.sourceLabel, text: stmt.slice(0, 88) });
+      checklist.push({
+        kind: "clue",
+        status: hit.carryOrUrgent ? "warn" : "info",
+        text: `课前提醒（${obs.sourceLabel}）：${stmt.slice(0, 56)}`,
+      });
     }
 
     cards.push({

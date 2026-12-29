@@ -428,3 +428,25 @@ test("🔁 跨会话转发截图/同原话 + 即时小卡统一去重：不重�
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("📅 多场次排班待办（不同日期+精确钟点）绝不在同批判重中被误合并成一条", async () => {
+  const picks = [
+    {
+      what: "1月4日 14:00 期末巡考（男生宿舍H·大学语文）",
+      quote: "[2026级] 大学语文 | 时间：1月4日14:00 - 16:00 | 男生宿舍H：林小橙",
+      mine: true,
+      dueAt: "2027-01-04T06:00:00.000Z",
+      dayOnly: false,
+    },
+    {
+      what: "1月6日 9:00 期末巡考（男生宿舍H·人工智能通识）",
+      quote: "[2026级] 人工智能通识 | 时间：1月6日9:00 - 11:00 | 男生宿舍H：林小橙",
+      mine: true,
+      dueAt: "2027-01-06T01:00:00.000Z",
+      dayOnly: false,
+    },
+  ];
+  // 即使判重模型误判为同一条（返回 index 0），不同日期的精确排班场次也必须全部保留
+  const plan = await planPicks(picks, [], async () => 0, "微信群「26级学生骨干群」");
+  assert.equal(plan.kept.length, 2, "1月4日与1月6日两场巡考不得合并");
+});

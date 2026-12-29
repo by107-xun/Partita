@@ -264,3 +264,50 @@ test("🎒 事件前 2 小时预检去重持久化：大脑重启后不再重复
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("🎒 课前准备卡跨周回看课程群携带要求（7天前携带电脑通知），并拦截无关短信凭泛词「管理」误匹配", () => {
+  const now = Date.parse("2026-12-29T11:15:00+08:00");
+  const lastWeek = Date.parse("2026-12-22T15:35:00+08:00");
+  const entries: TimetableEntry[] = [
+    {
+      id: "2-13:30-企业经营管理实务1班",
+      course: "企业经营管理实务1班",
+      weekday: 2,
+      start: "13:30",
+      end: "15:10",
+      place: "教学楼B楼B213",
+      teacher: "周老师",
+      weeks: "1-20周",
+      source: "截图",
+      createdAt: Date.parse("2026-09-01T08:00:00+08:00"),
+    },
+  ];
+  const cards = buildActionablePrepCards({
+    now,
+    todos: [],
+    timetableEntries: entries,
+    termStart: "2026-08-31",
+    weather: { tempC: 15, lowC: 10, highC: 18, code: "clear", label: "晴", updatedAt: now },
+    privacy: false,
+    readyFilesLookup: () => [],
+    courseObsLookup: () => [
+      {
+        fromMs: now - 2 * 3_600_000,
+        sourceLabel: "信息",
+        statement: "信息的通知：某市政务：【某市政务】各位同学：因银行限额，2026级奖学金将于12月29日发放，请登录管理系统核对卡号",
+      },
+      {
+        fromMs: lastWeek,
+        sourceLabel: "企业经营管理实务",
+        statement: "赵助教：@所有人 各位同学，下次课完成第三次随堂作业，请大家携带电脑，按时上课，不排除线下提交手写作业的可能",
+      },
+    ],
+  });
+
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].kind, "class");
+  assert.equal(cards[0].recentClues.length, 1, "只应命中课程群的携带电脑通知，绝不混入奖学金短信");
+  assert.equal(cards[0].recentClues[0].source, "企业经营管理实务");
+  assert.match(cards[0].recentClues[0].text, /携带电脑/);
+  assert.ok(cards[0].checklist.some((c) => c.kind === "clue" && c.status === "warn" && /携带电脑/.test(c.text)));
+});

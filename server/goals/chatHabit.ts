@@ -12,8 +12,8 @@ export function quietChat(decisions: readonly OwnerDecision[], from: string, now
   return mine.length >= HABIT_MIN_ASKS && mine.filter((d) => d.choice === "yes").length / mine.length <= HABIT_MAX_YES;
 }
 
-export function meetsQuietBar(p: { file?: string }, hasTime: boolean): boolean {
-  return hasTime || !!p.file;
+export function meetsQuietBar(p: { file?: string; mandatoryAll?: boolean }, hasTime: boolean): boolean {
+  return hasTime || !!p.file || !!p.mandatoryAll;
 }
 
 const AT_SOMEONE = /[@＠](?!所有人|全体|all\b)/i;

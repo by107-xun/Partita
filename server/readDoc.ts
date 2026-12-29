@@ -6,8 +6,8 @@ import { promisify } from "node:util";
 import { unzipSync } from "fflate";
 import { importOptionalPackage, loadOptionalPackage } from "./system/optionalModules";
 import {
-  SHEET_LIMITS, docxText, pptxSlideText, slideNo,
-  xlsxSharedStrings, xlsxSheetNames, xlsxSheetRows,
+  SHEET_LIMITS, docxText, extractOwnerSpreadsheetDigest, pptxSlideText, slideNo,
+  xlsxSharedStrings, xlsxSheetNames, xlsxSheetRows, type SpreadsheetSheetRows,
 } from "./officeText";
 
 function getPath7za(): string | null {
@@ -412,6 +412,40 @@ export async function readXlsx(file: string): Promise<string> {
       + (rows.length ? rows.join("\n") : "（这张表是空的）"),
     );
   }
+  return parts.join("\n\n");
+}
+
+export async function readXlsxSmart(
+  file: string,
+  opts: { ownerAliases?: readonly string[]; maxScanRows?: number } = {},
+): Promise<string> {
+  const m = await unzipMembers(file, ["xl/sharedStrings.xml", "xl/workbook.xml", "xl/worksheets/sheet*.xml"]);
+  const shared = xlsxSharedStrings(m.get("xl/sharedStrings.xml") ?? "");
+  const names = xlsxSheetNames(m.get("xl/workbook.xml") ?? "");
+  const sheets = [...m.entries()]
+    .filter(([k]) => /xl\/worksheets\/sheet\d+\.xml$/.test(k))
+    .sort((a, b) => slideNo(a[0]) - slideNo(b[0]));
+  if (!sheets.length) throw new Error("这个表格里没找到工作表");
+
+  const maxScanRows = opts.maxScanRows ?? 5000;
+  const parsed: Array<SpreadsheetSheetRows & { truncatedDefault: boolean }> = [];
+  for (const [k, xml] of sheets) {
+    const idx = slideNo(k) - 1;
+    const title = names[idx] || `表 ${idx + 1}`;
+    const { rows } = xlsxSheetRows(xml, shared, { maxRows: maxScanRows, maxCols: SHEET_LIMITS.maxCols });
+    parsed.push({ name: title, rows, truncatedDefault: rows.length > SHEET_LIMITS.maxRows });
+  }
+
+  if (opts.ownerAliases?.length) {
+    const { digest } = extractOwnerSpreadsheetDigest(parsed, { ownerAliases: opts.ownerAliases });
+    if (digest) return digest;
+  }
+
+  const parts = parsed.map((s) => {
+    const shown = s.rows.slice(0, SHEET_LIMITS.maxRows);
+    return `【${s.name}】${s.truncatedDefault ? `（只列了前 ${SHEET_LIMITS.maxRows} 行）` : ""}\n`
+      + (shown.length ? shown.join("\n") : "（这张表是空的）");
+  });
   return parts.join("\n\n");
 }
 

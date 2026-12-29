@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  colIndex, docxText, pptxSlideText, slideNo, unxml,
-  xlsxSharedStrings, xlsxSheetNames, xlsxSheetRows,
+  colIndex, docxText, extractOwnerSpreadsheetDigest, pptxSlideText, slideNo, unxml,
+  xlsxSharedStrings, xlsxSheetNames, xlsxSheetRows, type SpreadsheetSheetRows,
 } from "./officeText";
 import { folderTree, humanSize, type FolderEntry } from "./readDoc";
+import { dueFromQuote } from "./judge/todoJudge";
+import { appDayKey, appHm } from "./timezone";
 
 test("★ &amp; 必须最后还原 —— 先还原它会把 &amp;lt; 变成 <", () => {
   assert.equal(unxml("a &amp;lt; b"), "a &lt; b");
@@ -109,4 +111,58 @@ test("大小说人话", () => {
   assert.equal(humanSize(300), "300B");
   assert.equal(humanSize(2048), "2KB");
   assert.equal(humanSize(3 * 1048576), "3.0MB");
+});
+
+test("📊 大型多表排班/考务 Excel 智能定位主人场次：跨过首表千行截断、识别专属岗位列、汇总同场全部考场、忽略纯数字昵称", () => {
+  const giantFirstSheetRows: string[] = [
+    "课程编号\t课程名称\t课程属性\t上课班级编号\t上课班级名称\t所在年级\t培养层次\t开课学院\t考场\t考试时间",
+  ];
+  for (let i = 0; i < 260; i++) {
+    giantFirstSheetRows.push(`1110000107\t数理统计\t必修\t2520${i}\t统计2501\t2025\t本科\t数理学院\tB107\t1月4日9:00 - 11:00`);
+  }
+
+  const grade26Rows: string[] = [
+    "课程编号\t课程名称\t课程属性\t上课班级编号\t上课班级名称\t所在年级\t培养层次\t开课学院\t考场\t考试时间\t女生宿舍A\t男生宿舍H",
+    "1112090124\t大学语文与写作\t必修\t26204001\t经管2601\t2026\t本科\t文学院\tB302\t1月4日14:00 - 16:00\t陈同学（组长） 莫同学\t林小橙 13800000001；赵同学",
+    "1112090124\t大学语文与写作\t必修\t26204002\t经管2602\t2026\t本科\t文学院\tB310\t1月4日14:00 - 16:00\t\t",
+    "1112090124\t大学语文与写作\t必修\t26204003\t经管2603\t2026\t本科\t文学院\tB311\t1月4日14:00 - 16:00\t\t",
+    "1112051063\t人工智能通识\t必修\t26204001\t经管2601\t2026\t本科\t信息学院\tD203\t1月6日9:00 - 11:00\t陈同学（组长） 莫同学\t林小橙 13800000001；赵同学",
+    "1112051063\t人工智能通识\t必修\t26204002\t经管2602\t2026\t本科\t信息学院\tD211\t1月6日9:00 - 11:00\t\t",
+    "1112020160\t基础通论\t必修\t26204001\t经管2601\t2026\t本科\t基础学院\tB301\t1月10日9:00 - 11:00\t陈同学（组长） 莫同学\t林小橙 13800000001；赵同学",
+    "1112040187\t管理学原理\t必修\t26204001\t经管2601\t2026\t本科\t商学院\tE302\t1月12日9:00 - 11:00\t陈同学（组长） 莫同学\t林小橙 13800000001；赵同学",
+    "1112050234\t经济数学（一）\t必修\t26204001\t经管2601\t2026\t本科\t数理学院\tB302\t1月13日9:00 - 11:00\t陈同学（组长） 莫同学\t林小橙 13800000001；赵同学",
+    "1112070059\t思想道德与法治\t必修\t26204001\t经管2601\t2026\t本科\t人文学院\tD207\t1月15日15：00-16：00\t陈同学（组长） 莫同学\t林小橙 13800000001；赵同学",
+    "1112070059\t思想道德与法治\t必修\t26204002\t经管2602\t2026\t本科\t人文学院\tD405\t1月15日15：00-16：00\t\t",
+  ];
+
+  const sheets: SpreadsheetSheetRows[] = [
+    { name: "全校本科", rows: giantFirstSheetRows },
+    { name: "2026级", rows: grade26Rows },
+  ];
+
+  const res = extractOwnerSpreadsheetDigest(sheets, { ownerAliases: ["107", "林小橙", "小橙"] });
+  assert.deepEqual(res.matchedSheets, ["2026级"]);
+  assert.equal(res.hits.length, 6, "必须完整抽出 6 场独立排班");
+  assert.equal(res.hits[0].event, "大学语文与写作", "应选课程名称而非课程编号");
+  assert.deepEqual(res.hits[0].venues, ["B302", "B310", "B311"], "纵向合并块的全部考场应自动汇总");
+  assert.ok(res.hits[0].matchedAssignments[0].startsWith("男生宿舍H："), "应标明命中的专属岗位列");
+  assert.ok(!res.digest.includes("女生宿舍A"), "无关人员的旁列名单不得混入主人命中摘要");
+
+  const now = Date.parse("2026-12-29T14:21:00+08:00");
+  const expected: [string, string][] = [
+    ["2027-01-04", "14:00"],
+    ["2027-01-06", "09:00"],
+    ["2027-01-10", "09:00"],
+    ["2027-01-12", "09:00"],
+    ["2027-01-13", "09:00"],
+    ["2027-01-15", "15:00"],
+  ];
+  const digestLines = res.digest.split("\n").filter((l) => /^\d+\./.test(l));
+  assert.equal(digestLines.length, 6);
+  digestLines.forEach((ln, idx) => {
+    const due = dueFromQuote(ln, now, now);
+    assert.ok(due, `第 ${idx + 1} 场应解析出精确时间戳`);
+    assert.equal(appDayKey(Date.parse(due)), expected[idx][0]);
+    assert.equal(appHm(Date.parse(due)), expected[idx][1]);
+  });
 });

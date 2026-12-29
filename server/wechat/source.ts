@@ -19,6 +19,7 @@ import { observeCircleSpeech } from "../meme";
 import { observeHumanChatTone } from "../personaTone";
 import { appMd } from "../timezone";
 import { routeIncomingMessage } from "../tickets/routeShadow";
+import { HARD_PROMO_OR_FAN_GROUP_RE, matchesCourseName } from "../goals/collectiveRelevance";
 
 export interface WechatConfig {
   enabled: boolean;
@@ -173,34 +174,16 @@ export function ownerSpoke(m: WxMessage): boolean {
   return m.self && kinds.includes(m.type) && (m.type === WX_TYPE.VIDEO || !!(m.content || "").trim());
 }
 
-const PROMO_OR_FAN_GROUP_RE = /(?:粉丝|福利|优惠|秒杀|拼单|代购|特惠|主播|水友|直播|会员群|拼车|二手|闲置|家教群|招聘|茶话会|特价|团购|外卖|返利|拼团|羊毛|吃喝玩乐|出行)/i;
+const PROMO_OR_FAN_GROUP_RE = HARD_PROMO_OR_FAN_GROUP_RE;
 const ALL_MENTION_RE = /@(?:所有人|全体成员)/;
-const WORK_TASK_CUE_RE = /(?:任务|作业|汇报|提交|上交|截止|ddl|开会|例会|组会|大组会|签到|填表|问卷|测评|发群里|发在群里|发到群里|核对|汇总|交一下|发一下|统计|上报|答辩|考试|报备|打分|领表|放假|寒假|暑假|收假|离校|返校|开学|购票|通知|查收|安排)/i;
+const WORK_TASK_CUE_RE = /(?:任务|作业|随堂|携带|带电脑|自带|带好|带齐|按时上课|准时上课|调课|补课|停课|换教室|教室|考核|综述|手写|点名|考勤|测验|小测|笔试|机试|汇报|提交|上交|截止|ddl|开会|例会|组会|大组会|签到|填表|问卷|测评|发群里|发在群里|发到群里|核对|汇总|交一下|发一下|统计|上报|答辩|考试|报备|打分|领表|放假|寒假|暑假|收假|离校|返校|开学|购票|通知|查收|安排)/i;
 const FORMAL_NOTICE_OPENING_RE = /(?:各位同学|全体(?:同学|研[一二三]|大四|博士|成员|师生)|关于.{2,18}(?:安排|通知)|通知如下)/;
-const COURSE_TASK_EXTRA_RE = /(?:学习通|雨课堂|小组作业|课程作业|选题|分组|ppt|课件|资料|汇报|说明)/i;
+const COURSE_TASK_EXTRA_RE = /(?:学习通|雨课堂|小组作业|课程作业|随堂|携带|带电脑|选题|分组|ppt|课件|资料|汇报|说明|调课|补课|教室|下次课|下节课|后面的课程)/i;
 const TASK_OR_COURSE_GROUP_NAME_RE = /(?:小组|作业|组长|课题|项目|调研|答辩|汇报|实训|课程|班$|专硕|实验组)/;
-const PROMO_MSG_RE = /(?:领券|下单|折扣|开播|直播间|秒杀|抽奖|满减|包邮|拼团|立减|抢购|福利|进店|优惠券|限量|免单|砍价|团购价|报价|家教|一小时|接彩印|求问.{0,12}用|出.{1,10}(?:知识点|教材|二手))/i;
-
-function normCourseToken(s: string): string {
-  return String(s || "")
-    .replace(/[（(][^）)]*[）)]/g, "")
-    .replace(/(?:\d+班|第?[一二三四五六七八九十\d]+组|小组作业|组长群|课程群|通知群|作业群|小组|群)$/g, "")
-    .replace(/[\s\-—_·:：,，。！？!?/\\]+/g, "")
-    .toLowerCase()
-    .trim();
-}
+const PROMO_MSG_RE = /(?:领券|下单|折扣|开播|直播间|秒杀|抽奖|满减|包邮|拼团|立减|抢购|福利|进店|优惠券|限量|免单|砍价|团购价|报价|家教|一小时|接彩印|求问.{0,12}用|出.{1,10}(?:知识点|教材|二手)|点点关注|求关注|圣诞节?快乐|新年快乐|生日快乐|大麦开抢|报销名额)/i;
 
 export function matchesTimetableCourseGroup(groupName: string, courseNames: readonly string[]): boolean {
-  if (!groupName || PROMO_OR_FAN_GROUP_RE.test(groupName)) return false;
-  const g = normCourseToken(groupName);
-  if (g.length < 3) return false;
-  for (const rawCourse of courseNames) {
-    const c = normCourseToken(rawCourse);
-    if (c.length < 3) continue;
-    if (c.includes(g) || g.includes(c)) return true;
-    if (g.length >= 4 && c.startsWith(g.slice(0, 4))) return true;
-  }
-  return false;
+  return matchesCourseName(groupName, courseNames);
 }
 
 export function urgentAllTaskInGroup(
@@ -356,7 +339,25 @@ export function ensureSenseDeps(): void {
       const rd = await import("../readDoc");
       if (ext === "docx") return rd.readDocx(file);
       if (ext === "doc") return rd.readLegacyDoc(file);
-      if (ext === "xlsx") return rd.readXlsx(file);
+      if (ext === "xlsx") {
+        const ownerNames = await effectiveOwnerAliases().catch(() => []);
+        return rd.readXlsxSmart(file, { ownerAliases: ownerNames });
+      }
+      if (ext === "csv") {
+        const buf = fs.readFileSync(file);
+        if (buf.subarray(0, 4096).includes(0)) throw new Error("看着不像文本");
+        const raw = buf.toString("utf8");
+        if (raw.length > 2500) {
+          const ownerNames = await effectiveOwnerAliases().catch(() => []);
+          if (ownerNames.length) {
+            const { extractOwnerSpreadsheetDigest } = await import("../officeText");
+            const rows = raw.split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split(",").map((c) => c.trim().replace(/^"|"$/g, "")).join("\t"));
+            const { digest } = extractOwnerSpreadsheetDigest([{ name: "CSV", rows }], { ownerAliases: ownerNames });
+            if (digest) return digest;
+          }
+        }
+        return raw;
+      }
       if (ext === "pptx") return rd.readPptx(file);
       if (ext === "pdf") return rd.readPdf(file);
       const buf = fs.readFileSync(file);
@@ -386,7 +387,7 @@ export interface IngestResult { bySession: Record<string, number>; total: number
 export interface IngestDeps {
   client: PullClient;
   groups: ReadonlySet<string>;
-  autoGroups?: { off: ReadonlySet<string>; onJoin: (s: WxSession, spokeAtMs: number, nowMs: number) => void; everyMs?: number };
+  autoGroups?: { off: ReadonlySet<string>; onJoin: (s: WxSession, spokeAtMs: number, nowMs: number, reason?: "spoke" | "urgent_all" | "timetable_course") => void; everyMs?: number };
   joinedAt?: Readonly<Record<string, number>>;
   quietEveryMs?: number;
   activeDays?: number;
@@ -497,7 +498,12 @@ export async function ingestOnce(deps: IngestDeps): Promise<IngestResult> {
       cursors[s.id] = sinceCursor;
       delete cursors[key];
       dirty = true;
-      deps.autoGroups?.onJoin(s, (trigger.ts || nowSec) * 1000, now);
+      const joinReason: "spoke" | "urgent_all" | "timetable_course" = spoke
+        ? "spoke"
+        : matchesTimetableCourseGroup(s.name || "", deps.courseNames ?? [])
+          ? "timetable_course"
+          : "urgent_all";
+      deps.autoGroups?.onJoin(s, (trigger.ts || nowSec) * 1000, now, joinReason);
     }
 
     for (const m of batch.messages) noteImageAlias(m.media);
@@ -686,11 +692,21 @@ export async function pollWechatOnce(
   return r;
 }
 
-export function joinGroup(s: WxSession, spokeAtMs: number, nowMs = Date.now()): boolean {
+export function joinGroup(
+  s: WxSession,
+  spokeAtMs: number,
+  nowMs = Date.now(),
+  reason: "spoke" | "urgent_all" | "timetable_course" = "spoke",
+): boolean {
   const cfg = wechatConfig();
   if (cfg.groups.includes(s.id) || cfg.groupsOff.includes(s.id)) return false;
   saveWechatConfig({ groups: [...cfg.groups, s.id], groupsAuto: { ...cfg.groupsAuto, [s.id]: nowMs } });
-  console.log(`[微信] 你 ${appMd(spokeAtMs)} 在群「${s.name}」里说了话 → 自动勾上，之后这个群的新消息也读`);
+  const why = reason === "timetable_course"
+    ? `群「${s.name}」匹配在修课表课程且出现课程通知（${appMd(spokeAtMs)}）`
+    : reason === "urgent_all"
+      ? `群「${s.name}」出现 @所有人/全员任务通知（${appMd(spokeAtMs)}）`
+      : `你 ${appMd(spokeAtMs)} 在群「${s.name}」里说了话`;
+  console.log(`[微信] ${why} → 自动勾上，之后这个群的新消息也读`);
   return true;
 }
 
@@ -698,7 +714,11 @@ export const PAST_GROUP_DAYS = 14;
 const PAST_GROUP_LIMIT = 1000;
 let scanningGroups = false;
 
-export async function scanPastGroups(now = Date.now(), client?: PullClient): Promise<string[] | null> {
+export async function scanPastGroups(
+  now = Date.now(),
+  client?: PullClient,
+  courseNames?: readonly string[],
+): Promise<string[] | null> {
   if (!wechatOn() || privacyOn() || scanningGroups) return null;
   scanningGroups = true;
   try {
@@ -706,6 +726,9 @@ export async function scanPastGroups(now = Date.now(), client?: PullClient): Pro
     const c = client ?? httpDashClient(cfg.dashboardUrl, cfg.token);
     const skip = new Set([...cfg.groups, ...cfg.groupsOff]);
     const since = Math.floor(now / 1000) - PAST_GROUP_DAYS * 86400;
+    const courses = courseNames ?? await import("../schedule/store")
+      .then((m) => [...new Set(m.timetable().map((e) => e.course).filter(Boolean))])
+      .catch(() => [] as string[]);
     const joined: string[] = [];
     for (const s of await c.sessions()) {
       if (!s.isGroup || skip.has(s.id)) continue;
@@ -713,9 +736,18 @@ export async function scanPastGroups(now = Date.now(), client?: PullClient): Pro
       let msgs: WxMessage[];
       try { msgs = (await c.messages(s.id, since, PAST_GROUP_LIMIT)).messages; } catch { continue; }
       const spoke = msgs.filter(ownerSpoke).pop();
-      if (spoke && joinGroup(s, spoke.ts * 1000, now)) joined.push(s.name);
+      if (spoke) {
+        if (joinGroup(s, spoke.ts * 1000, now, "spoke")) joined.push(s.name);
+        continue;
+      }
+      if (courses.length && matchesTimetableCourseGroup(s.name || "", courses)) {
+        const courseHit = urgentAllTaskInGroup(s, msgs, [], courses) ?? msgs.find(keepMessage);
+        if (courseHit && joinGroup(s, (courseHit.ts || Math.floor(now / 1000)) * 1000, now, "timetable_course")) {
+          joined.push(s.name);
+        }
+      }
     }
-    console.log(`[微信] 回头找了近 ${PAST_GROUP_DAYS} 天：你说过话、之前没勾的群 ${joined.length} 个，已勾上`);
+    console.log(`[微信] 回头找了近 ${PAST_GROUP_DAYS} 天：你说过话或在修课表课程群、之前没勾的群 ${joined.length} 个，已勾上`);
     return joined;
   } catch (e) {
     console.warn("[微信] 回头找群失败：", e instanceof Error ? e.message : e);

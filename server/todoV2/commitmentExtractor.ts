@@ -49,6 +49,7 @@ import {
   parseDivisionLedger,
   slotDisplayLabel,
 } from "../goals/taskDivision";
+import { isLowValueCollectiveNoise } from "../goals/collectiveRelevance";
 
 export type CommitmentSpeechAct =
   | "directive"
@@ -109,6 +110,7 @@ export interface CommitmentExtractInput {
   crossHints?: readonly CrossChatTask[];
   sameChatTodos?: readonly SameChatTodoHint[];
   grounding?: string;
+  courseNames?: readonly string[];
   inClass?: boolean;
   atMs?: number;
 }
@@ -224,6 +226,10 @@ export const COMMITMENT_V2_SYSTEM = `你是个人「承诺与待办账本（Comm
      · 遇多人小组任务（抽签分工、编号认领、按模块/角色分工如 Part1/2/3、格式整理/整合、摘要、PPT制作、文献资料、汇报主讲等），**在任务最初就要理清分工并写进 details**：格式为「本人负责：…；他人负责：…」（只把主人负责的那部分抽为待办）；
      · 若【本会话主人已挂在案的待办与已知分工】或本批对话已明确主人负责特定部分（如 Part3），而群友讨论、自揽或交付的是同一项目的**其他互斥部分或他人下游角色**（如 Part1 / Part2 / 格式整理 / 整合格式 / 汇总排版 / 摘要 / 统一提交），**除非群里明确重新分工给主人且主人亲口回复同意接受**，一律判 assignee="other" / speech_act="peer_only"，绝不误抽或改派给主人！群里其他成员同批已直接发出某部分成品文件且未点名主人时同样属于他人分工（peer_only）；
    - 群聊里明确 @别人 的、或名单没主人的 → assignee="other"（但全员通知正文里的泛指用法如「有需要可以直接在群里@某组同学」不是点名他人，不要漏抽）；
+   - **群聊「@所有人 / @全体成员 / 各位同学 / 全体成员 / 大家」归属判定（按群性质 × 行动性二维判断）**：
+     · **课程群（尤其【跨渠道情境锚点】显示对应主人课表）、班级群、小组作业群、课题组、部门/工作群**：主人本身就是默认成员，无需单独点名主人、也无需主人在群里回复；凡要求全员执行的具体动作或课前/会前硬准备——包括**携带物品（携带电脑/校园卡/身份证/纸质稿/实验服等）、随堂作业/考核/小测/综述撰写、交作业/发群里、按时上课/到场、领取分工、填表核对、调课/换教室、放假购票报备**——均必须抽为 assignee="all"、speech_act="directive" 或 "schedule"，绝不以「对所有人说的/主人没说话」为由漏抽！若写「后面的课程中均携带电脑 / 以后每次课带…」这类跨多节的持续携带要求，同样抽为明确待办并在 details 中写明持续适用范围；
+     · **兴趣/粉丝/水友/二手/推广/贴吧/游戏闲聊/物管大群**：即使带 @所有人/@全体成员，凡属求关注、广告促销、演唱会抢票、福利抽奖、生日/节日祝福、群内玩梗喊话、未应下的游戏约局（如「@所有人 打不打内战」），或物业/宿舍长期日常卫生安全常识提示（如「请勿将卫生纸冲入马桶」「注意用电安全」，无具体停水停电/缴费/截止事件），一律判 chatter（不建待办）；
+     · **自愿招募与少数代表**：即使带 @所有人，凡「招募 N 名志愿者 / 有意向私聊 / 感兴趣的报名 / 每组派 1 人」，除非主人明确回复报名/认领，一律判 chatter / peer_only；
    - 别人说自己的进度、或主人远程口头给别人出主意（如教对方清C盘） → speech_act="peer_only"。
 2. 严分真实承诺 vs 非待办：
    - 约饭、约游戏/五排、帮签到、帮忙打扫/跑腿/盖章/代签、明确交作业/做稿/数据分析/报销、主人发起带明确日期或需收齐推进的团队交付（如收齐学号姓名准备汇报）、主人回复「我报名/交给我/好的我去」 → 属于 directive / commissive / schedule（必须抽，不要漏！）；
@@ -231,6 +237,7 @@ export const COMMITMENT_V2_SYSTEM = `你是个人「承诺与待办账本（Comm
      · **严禁尾部确认坍缩**：不要只抽末尾一句「回复收到 / 回复1 / 向某某确认 / 告知某人」而丢掉通知主题与关键约束！action 必须写全「通知主题 + 核心时间窗/红线约束（如切勿提前、勿迟到、午餐自理、大群查看等）+ 后续动作」，并把完整要点写进 details；
      · **严分报备与确认方向**：原文说「确定好/买好/办好后和我说一下 / 向负责人报备」是主人定好后**告知/报备对方**（写「定好……后告知/报备某某」），绝不要误写成语义相反的「向某某确认……」；
      · **多日程长通知按事项拆分**：若同一条正式通知同时包含多个不同日期的独立日程（如某日开会 + 放假购票报备 + 某日返校开会），应分别抽为各自带 final_time 的条目（最多 4 条），不要漏掉独立会议或把整份通知缩成末尾一句报备；
+     · **表格排班/考务/巡考/值班多场次拆分（严禁坍缩成一条）**：当消息附带表格文件或正文包含「与主人相关的排班/日程命中」并列出主人在多个不同日期/时间段的独立场次（如期末周巡考表、监考表、值班表里的 1月4日 14:00、1月6日 9:00、1月10日 9:00 等多场）时，**必须按每一场独立日期/时间分别抽一条**（最多 10 条），每条 final_time 写清该场的**精确日期+开始钟点**（若群通知要求提前30分钟到岗，可在 action/details 写明提前要求或直接写清到岗/开考时刻，绝不拿纯开始日期充当无钟点占位），action 写明具体事项+主人所属岗位/宿舍/分组，details 写清考场/地点与岗位职责，quote 照抄对应表格命中行片段！
    - **课程/工作/项目群或私聊发来的协作类小程序卡片**：当消息包含协作/教学/表单/投票/接龙类小程序（如金山文档、腾讯文档、腾讯收集表、问卷星、群投票、接龙管家、抽签帮手、群抽签、学习通、雨课堂、报名工具），且卡片标题/文件名或前后聊天表明涉及作业、分组、报名、填表、统计、投票、抽签或汇报，但正文细节藏在小程序里时 → 抽一条简洁的核查待办（如「查看某群的金山文档小程序：分组情况」），speech_act="directive"，assignee 群聊填 "all"、私聊填 "owner"（营销/咖啡/外卖/电商/抽奖/游戏/资讯类小程序一律判 chatter）；
    - **小程序分工/抽签/报名结果截图**：若截图或页面出现「已抽中」「中签」「已认领」「您已完成分工」等结果，其中「已完成分工/已抽中」只代表分组抽签完成，**标有「已抽中/中签/已认领」的那一项具体任务（例如 Part3（已抽中））仍是主人接下来必须完成的未完成待办**，请结合【前文背景】里的课程名/群名与作业主题抽为具体 commissive/directive（status_in_batch="open"），绝不要因为页面底部写着「您已完成分工」就误判成已完成或输出空数组；
    - 结合【前文背景】解指代：如果前文正在约饭/约开黑/商量任务或排练（哪怕前文是前两天发过排练分工/邀约），本次新消息虽只有短短一句敲定时间、确认同意或 @主人报点（如「周四去」「7:30」「今天下午吗 / 15:30？」「都行」「@主人 7:00」「ok」），应结合前文主题抽成具体 schedule（如「15:30参加《某曲》合唱排练」「今晚7:00和某某打无畏契约」）；
@@ -250,7 +257,7 @@ export const COMMITMENT_V2_SYSTEM = `你是个人「承诺与待办账本（Comm
    - 群里公共活若同批已有别的群友明确接手（「我来」「我弄好发群里」）且主人未认领 → taken 照抄对方接手原话（或标 status_in_batch="done"）；
    - 同批内明确取消/停办/暂停某活动且无新替代安排 → status_in_batch="canceled" / speech_act="canceled"；
    - 同批内先说了时间又改期/顺延（如先说两点又说顺延一小时改三点）→ **合并为一条**，final_time 与 action 必须写**最终改后的时间**！
-4. 没有主人需要跟进的事项时，输出 {"commitments":[]}。最多输出 4 条。`;
+4. 没有主人需要跟进的事项时，输出 {"commitments":[]}。普通对话最多输出 4 条；涉及表格多场次排班/考务/值班日程时最多输出 10 条。`;
 
 export function buildCommitmentV2UserPrompt(input: CommitmentExtractInput): string {
   const timeHeader = input.atMs
@@ -713,6 +720,54 @@ export function deadpanBanterContinuationTodo(
   return "";
 }
 
+const MULTI_SLOT_DATE_TOKEN_RE = /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{4}-\d{2}-\d{2})/g;
+
+export function isMultiSlotScheduleBatch(points: readonly string[]): boolean {
+  const joined = points.join("\n");
+  if (joined.includes("与主人相关的排班/日程命中")) return true;
+  if (/发来文件[：:][^\r\n]*\.(?:xlsx|xls|csv)/i.test(joined)) {
+    const dates = new Set((joined.match(MULTI_SLOT_DATE_TOKEN_RE) ?? []).map((s) => s.replace(/\s+/g, "")));
+    if (dates.size >= 3) return true;
+  }
+  return false;
+}
+
+export function actionAlreadyHasFinalTime(action: string, finalTime: string): boolean {
+  const normAct = String(action || "").replace(/\s+/g, "").replace(/：/g, ":");
+  const normFt = String(finalTime || "").replace(/\s+/g, "").replace(/：/g, ":");
+  if (!normFt) return true;
+  if (normAct.includes(normFt)) return true;
+
+  const isoM = /^(\d{4})-(\d{2})-(\d{2})(.*)$/.exec(normFt);
+  let dateOk = true;
+  let restFt = normFt;
+  if (isoM) {
+    const mNum = Number(isoM[2]);
+    const dNum = Number(isoM[3]);
+    dateOk = normAct.includes(`${mNum}月${dNum}日`)
+      || normAct.includes(`${mNum}月${dNum}号`)
+      || normAct.includes(`${isoM[2]}-${isoM[3]}`)
+      || normAct.includes(`${mNum}.${dNum}`);
+    restFt = isoM[4].trim();
+  }
+  if (!dateOk) return false;
+  if (!restFt) return true;
+
+  const timeTokens = restFt.match(/(?:\d{1,2}:\d{2}|\d{1,2}点\d{0,2}|[早上下晚][午上]?\d{1,2}点|[一二三四五六七八九十两]+点半?|周[一二三四五六日天]|明[天晚早]|后天|\d{1,2}[月号日])/g) ?? [];
+  if (!timeTokens.length) return false;
+  return timeTokens.every((tk) => {
+    if (normAct.includes(tk)) return true;
+    const clk = /^0?(\d{1,2}):(\d{2})$/.exec(tk);
+    if (clk) {
+      const h = Number(clk[1]);
+      return normAct.includes(`${h}:${clk[2]}`) || normAct.includes(`${String(h).padStart(2, "0")}:${clk[2]}`);
+    }
+    const md = /^(\d{1,2})[日号]$/.exec(tk);
+    if (md) return normAct.includes(`${md[1]}日`) || normAct.includes(`${md[1]}号`);
+    return false;
+  });
+}
+
 export function parseCommitmentV2Output(
   raw: string,
   input: CommitmentExtractInput,
@@ -726,9 +781,10 @@ export function parseCommitmentV2Output(
 
   const isAmbientMic = AMBIENT_MIC_RE.test(input.from);
   const isGroup = isGroupChatSource(input.from) || /群聊/.test(input.from);
+  const maxItems = isMultiSlotScheduleBatch(input.points) ? 12 : 5;
   const out: ExtractedCommitment[] = [];
 
-  for (const rawItem of arr.slice(0, 5)) {
+  for (const rawItem of arr.slice(0, maxItems)) {
     if (!rawItem || typeof rawItem !== "object") continue;
     const o = rawItem as Record<string, unknown>;
     const speechAct = String(o.speech_act || "").trim().toLowerCase() as CommitmentSpeechAct;
@@ -753,10 +809,17 @@ export function parseCommitmentV2Output(
     if (fixedActionYear !== action) action = fixedActionYear.slice(0, 56);
 
     if (finalTime && !/^(无|没有|null|none)$/i.test(finalTime)) {
-      const timeTokens = finalTime.match(/(?:\d{1,2}[:：点]\d{0,2}|[早上下晚][午上]?\d{1,2}点|[一二三四五六七八九十两]+点半?|周[一二三四五六日天]|明[天晚早]|后天|\d{1,2}[月号日])/g) ?? [];
-      const alreadyHasTime = timeTokens.length > 0 && timeTokens.every((tk) => action.includes(tk));
-      if (!alreadyHasTime && !action.includes(finalTime)) {
-        action = `${finalTime} ${action}`.slice(0, 56);
+      if (!actionAlreadyHasFinalTime(action, finalTime)) {
+        const isoPrefix = /^(\d{4})-(\d{2})-(\d{2})\s*(.*)$/.exec(finalTime);
+        const prettyPrefix = isoPrefix
+          ? `${Number(isoPrefix[2])}月${Number(isoPrefix[3])}日${isoPrefix[4] ? ` ${isoPrefix[4].trim()}` : ""}`
+          : finalTime;
+        const normAct = action.replace(/\s+/g, "");
+        if (isoPrefix && (normAct.includes(`${Number(isoPrefix[2])}月${Number(isoPrefix[3])}日`) || normAct.includes(`${Number(isoPrefix[2])}月${Number(isoPrefix[3])}号`)) && isoPrefix[4]?.trim()) {
+          action = `${isoPrefix[4].trim()} ${action}`.slice(0, 56);
+        } else {
+          action = `${prettyPrefix} ${action}`.slice(0, 56);
+        }
       }
     }
 
@@ -819,6 +882,13 @@ export function parseCommitmentV2Output(
     if (deadpanDrop) {
       noteDrop(deadpanDrop);
       continue;
+    }
+    if (isGroup && !own && !claimedAfter && assignee === "all") {
+      const collectiveNoise = isLowValueCollectiveNoise(input.from, `${replyLine} ${quote}`, input.courseNames);
+      if (collectiveNoise) {
+        noteDrop(collectiveNoise);
+        continue;
+      }
     }
     if (!own && !claimedAfter && o.taken && otherTookIt(input.from, input.points, String(o.taken))) continue;
     if (prankBanterTodo(action) || prankBanterTodo(replyLine) || explicitlyJoking(quote) || explicitlyJoking(replyLine)) continue;
@@ -896,16 +966,17 @@ export async function extractCommitmentsV2(
 ): Promise<{ items: ExtractedCommitment[]; raw: string; latencyMs: number }> {
   const t0 = Date.now();
   const user = buildCommitmentV2UserPrompt(input);
+  const maxTokens = isMultiSlotScheduleBatch(input.points) ? 1600 : 520;
   let raw = "";
   if (judge) {
-    raw = await judge({ system: COMMITMENT_V2_SYSTEM, user, maxTokens: 520, temperature: 0.15, json: true });
+    raw = await judge({ system: COMMITMENT_V2_SYSTEM, user, maxTokens, temperature: 0.15, json: true });
   } else {
     const r = await slotChat(
       "social_todo",
       {
         model: CHAT_MODEL,
         temperature: 0.15,
-        max_tokens: 520,
+        max_tokens: maxTokens,
         messages: [
           { role: "system", content: COMMITMENT_V2_SYSTEM },
           { role: "user", content: user },

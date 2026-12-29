@@ -5,7 +5,7 @@ import type { JudgeChat } from "../judge/JudgeChat";
 import { overlap } from "../observed/revise";
 import { dataPath } from "../paths";
 import { privacyOn } from "../privacy";
-import { readDocx, readPdf, readXlsx } from "../readDoc";
+import { readDocx, readPdf, readXlsxSmart } from "../readDoc";
 import type { SearchHit } from "../search";
 import { appDayKey, appParts } from "../timezone";
 
@@ -562,7 +562,11 @@ export async function fetchSchoolAttachmentText(url: string, ext: NoticeAttachme
   const tmpFile = path.join(tmpDir, `att${ext}`);
   try {
     await fs.promises.writeFile(tmpFile, buf);
-    if (ext === ".xlsx") return await readXlsx(tmpFile);
+    if (ext === ".xlsx") {
+      const { effectiveOwnerAliases } = await import("../ownerAliases");
+      const ownerNames = await effectiveOwnerAliases().catch(() => []);
+      return await readXlsxSmart(tmpFile, { ownerAliases: ownerNames });
+    }
     if (ext === ".docx") return await readDocx(tmpFile);
     return await readPdf(tmpFile);
   } finally {

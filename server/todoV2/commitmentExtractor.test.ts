@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  actionAlreadyHasFinalTime,
   buildCommitmentV2UserPrompt,
   enrichCollapsedNoticeCommitment,
   fixPastYearDatePrefix,
   inferDeliverableFile,
+  isMultiSlotScheduleBatch,
   parseCommitmentV2Output,
   stripAtNicknameDateNoise,
 } from "./commitmentExtractor";
@@ -836,4 +838,111 @@ test("🛡 冷面玩笑续演护栏：前文大笑/荒诞沟通设定下的第�
     aliases: ["林小橙"],
   });
   assert.equal(realAfterLaugh.length, 1, "笑场之后切回的正经具体会议排期必须放行");
+});
+
+test("📣 Todo V2 回归：课程群 @所有人 携带电脑与随堂作业放行，兴趣/物管/推广群低价值 @全体成员 拦截", () => {
+  const courseNotice = "赵助教：@所有人 各位同学，下次课完成第三次随堂作业，请大家携带电脑，按时上课，不排除线下提交手写作业的可能";
+  const kept = parseCommitmentV2Output(JSON.stringify({
+    commitments: [{
+      action: "下次课携带电脑按时上课完成第三次随堂作业",
+      details: "课程第三次随堂作业，需携带电脑并按时上课，不排除线下提交手写作业",
+      speech_act: "directive",
+      assignee: "all",
+      requester: "赵助教",
+      final_time: "",
+      line_idx: 1,
+      quote: "各位同学，下次课完成第三次随堂作业，请大家携带电脑，按时上课",
+      status_in_batch: "open",
+    }],
+  }), {
+    from: "微信群「企业经营实务」",
+    points: [courseNotice],
+    aliases: ["林小橙"],
+    courseNames: ["企业经营实务1班"],
+  });
+  assert.equal(kept.length, 1, "课程群 @所有人 携带电脑/随堂作业必须保留");
+  assert.equal(kept[0].assignee, "all");
+
+  const blockedProperty = parseCommitmentV2Output(JSON.stringify({
+    commitments: [{
+      action: "把卫生纸投入垃圾桶不要冲入马桶",
+      speech_act: "directive",
+      assignee: "all",
+      requester: "物业站长",
+      final_time: "",
+      line_idx: 1,
+      quote: "请同学们将卫生纸投入垃圾桶，不要冲入马桶",
+      status_in_batch: "open",
+    }],
+  }), {
+    from: "QQ群「南区物管站-松苑1群」",
+    points: ["物业站长：@全体成员 温馨提示：请同学们将卫生纸投入垃圾桶，不要冲入马桶，其他杂物也请勿丢入下水道。"],
+    aliases: ["林小橙"],
+  });
+  assert.equal(blockedProperty.length, 0, "物业日常卫生常识不得进待办");
+
+  const blockedPromo = parseCommitmentV2Output(JSON.stringify({
+    commitments: [{
+      action: "关注分享行业资讯的账号",
+      speech_act: "directive",
+      assignee: "all",
+      requester: "群主",
+      final_time: "",
+      line_idx: 1,
+      quote: "学弟学妹可以帮忙点点关注 分享行业最新资讯",
+      status_in_batch: "open",
+    }],
+  }), {
+    from: "QQ群「校园逛逛二手群2」",
+    points: ["群主：学弟学妹可以帮忙点点关注 分享行业最新资讯 @全体成员"],
+    aliases: ["林小橙"],
+  });
+  assert.equal(blockedPromo.length, 0, "二手/推广群求关注 @全体成员 不得进待办");
+});
+
+test("📊 Todo V2 回归：多场次排班表格放宽条数上限保留全部 6 场，且不再拼接重复日期前缀", () => {
+  const digestLines = [
+    "[表格摘要] 共 5 个工作表：全校本科、2026级",
+    "[与主人相关的排班/日程命中（共 6 条，来自工作表「2026级」）]",
+    "1. [2026级] | 大学语文与写作 | 时间：1月4日14:00 - 16:00 | 地点/考场：B302、B310 | 男生宿舍H：林小橙",
+    "2. [2026级] | 人工智能通识 | 时间：1月6日9:00 - 11:00 | 地点/考场：D203、D211 | 男生宿舍H：林小橙",
+    "3. [2026级] | 基础通论 | 时间：1月10日9:00 - 11:00 | 地点/考场：B301 | 男生宿舍H：林小橙",
+    "4. [2026级] | 管理学原理 | 时间：1月12日9:00 - 11:00 | 地点/考场：E302 | 男生宿舍H：林小橙",
+    "5. [2026级] | 经济数学（一） | 时间：1月13日9:00 - 11:00 | 地点/考场：B302 | 男生宿舍H：林小橙",
+    "6. [2026级] | 思想道德与法治 | 时间：1月15日15：00-16：00 | 地点/考场：D207、D405 | 男生宿舍H：林小橙",
+  ];
+  const points = [
+    `李老师 发来文件：期末考安排.xlsx，正文：「${digestLines.join(" / ")}」`,
+  ];
+  assert.equal(isMultiSlotScheduleBatch(points), true);
+  assert.equal(actionAlreadyHasFinalTime("1 月 4 日参加期末周助理巡考", "2027-01-04"), true, "ISO 日期与带空格中文月日等价，不得拼出重复日期");
+  assert.equal(actionAlreadyHasFinalTime("1月4日 14:00 参加巡考", "2027-01-04 14:00"), true);
+
+  const slots = [
+    ["大学语文与写作", "1月4日 14:00", "2027-01-04 14:00", "大学语文与写作 | 时间：1月4日14:00 - 16:00"],
+    ["人工智能通识", "1月6日 9:00", "2027-01-06 09:00", "人工智能通识 | 时间：1月6日9:00 - 11:00"],
+    ["基础通论", "1月10日 9:00", "2027-01-10 09:00", "基础通论 | 时间：1月10日9:00 - 11:00"],
+    ["管理学原理", "1月12日 9:00", "2027-01-12 09:00", "管理学原理 | 时间：1月12日9:00 - 11:00"],
+    ["经济数学（一）", "1月13日 9:00", "2027-01-13 09:00", "经济数学（一） | 时间：1月13日9:00 - 11:00"],
+    ["思想道德与法治", "1月15日 15:00", "2027-01-15 15:00", "思想道德与法治 | 时间：1月15日15：00-16：00"],
+  ];
+  const parsed = parseCommitmentV2Output(JSON.stringify({
+    commitments: slots.map(([course, label, ft, q]) => ({
+      action: `${label} 期末巡考（男生宿舍H·${course}）`,
+      speech_act: "schedule",
+      assignee: "owner",
+      requester: "李老师",
+      final_time: ft,
+      line_idx: 1,
+      quote: q,
+      status_in_batch: "open",
+    })),
+  }), {
+    from: "微信群「26级学生骨干群」",
+    points,
+    aliases: ["林小橙"],
+    atMs: Date.parse("2026-12-29T14:21:00+08:00"),
+  });
+  assert.equal(parsed.length, 6, "多场次排班表格不得被 5 条硬上限截断");
+  assert.ok(!parsed[0].what.startsWith("2027-01-04 "), "标题不应重复拼接 ISO 日期前缀");
 });

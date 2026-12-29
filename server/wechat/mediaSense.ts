@@ -15,7 +15,7 @@ export interface SenseEntry {
 }
 
 export const IMAGE_TEXT_MAX = 1500;
-export const FILE_TEXT_MAX = 3000;
+export const FILE_TEXT_MAX = 4200;
 export const THUMB_MAX_EDGE = 260;
 
 export const FILE_READABLE = ["docx", "doc", "xlsx", "pptx", "pdf", "txt", "md", "csv"] as const;

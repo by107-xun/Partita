@@ -43,6 +43,7 @@ import { chatEvidence } from "../observed/store";
 import { OWN_WORK_NOTE, PET_CANNOT, canProduceFile, isSubstantiveOfflineErrand, offlineErrandOfferBlocked, petCanList } from "./petCan";
 import { appDayKey, appHm, appStartOfDay } from "../timezone";
 import { assignedToOthers } from "./othersAssigned";
+import { describeGroupMembershipContext, isMandatoryCollectiveAction } from "./collectiveRelevance";
 
 export const EVENT_OFFER_TTL_MS = 12 * 3600_000;
 export const GATED_EVENT_OFFER_TTL_MS = 72 * 3600_000;
@@ -1252,6 +1253,7 @@ export async function considerHelpFrom(
     const { runFollowupReferee, disambiguateSentFiles } = await import("./followupReferee");
     const open = seg.todos ? openItemsFrom(seg.from, now, chatMaterial(seg, now), [...(seg.before ?? []), ...seg.points], seg.groupId, seg.points, seg.atMs ?? now) : [];
     let crossHints: CrossChatTask[] = [];
+    let courseNames: string[] = [];
     if (seg.todos && seg.from) {
       let eventExtras: CrossChatTask[] = [];
       try {
@@ -1260,7 +1262,6 @@ export async function considerHelpFrom(
           .filter((t) => !t.done && t.verdict !== "no" && now - t.endAt < 14 * 86_400_000)
           .map((t) => ({ what: t.userTodo, source: t.where, ...(t.quote ? { quote: t.quote } : {}) }));
       } catch {  }
-      let courseNames: string[] = [];
       try {
         const { timetable } = await import("../schedule/store");
         courseNames = [...new Set(timetable().map((e) => e.course).filter(Boolean))];
@@ -1322,6 +1323,7 @@ export async function considerHelpFrom(
               crossHints,
               ...(sameChatTodos.length ? { sameChatTodos } : {}),
               grounding: groundingTodo,
+              ...(courseNames.length ? { courseNames } : {}),
               inClass: !!seg.inClass,
               atMs: seg.atMs ?? now,
             },
@@ -1476,7 +1478,8 @@ export async function considerHelpFrom(
       const candidates = isGroupChatSource(seg.from)
         ? supplementAttendance(extracted, seg.points, seg.pointTimes, said, now, skipped.immediateItems) : extracted;
       const unsaid = candidates.filter((p) => {
-        if (quiet && !explicitForOwner(p, seg.points, mergedAliasObjs) && !meetsQuietBar(p, !!(p.when || findTimeSpan(p.quote, seg.atMs ?? now)))) { skipped.quiet++; return false; }
+        const mandatoryAll = !p.mine && isMandatoryCollectiveAction(p.quote, seg.from, courseNames);
+        if (quiet && !explicitForOwner(p, seg.points, mergedAliasObjs) && !meetsQuietBar({ ...p, mandatoryAll }, !!(p.when || findTimeSpan(p.quote, seg.atMs ?? now)))) { skipped.quiet++; return false; }
         const others = p.claimed ? "" : assignedToOthers(p.quote, chatLines, mergedAliases, isGroupChatSource(seg.from) || /群聊/.test(seg.from));
         if (others) { skipped.other++; console.log(`[待办·微信里的] 「${p.what.slice(0, 24)}」${others}，不进待办`); return false; }
         const badCross = misattributedCrossChatRecipient(p.what, p.quote, seg.from, crossHints, chatLines);
@@ -1544,7 +1547,7 @@ export async function considerHelpFrom(
         const resolvedDue = dueFromQuote(p.when || spanInQuote || when, msgAt, now);
         const vagueClock = !resolvedDue || !(hasClockTime?.(`${what} ${p.quote} ${p.when ?? ""}`) ?? false);
         if (vagueClock && resolveSchedAnchor && (schedTimetable.length || schedCalendar.length)) {
-          const anchored = resolveSchedAnchor(what, p.quote, msgAt, { timetable: schedTimetable, calendar: schedCalendar }, now);
+          const anchored = resolveSchedAnchor(what, p.quote, msgAt, { timetable: schedTimetable, calendar: schedCalendar }, now, { source: seg.from });
           if (anchored) {
             const finalWhat = anchored.enrichedWhat || what;
             console.log(`[待办·微信里的] 「${what.slice(0, 24)}」按日程锚点落定时间 → ${anchored.reason}`);
@@ -1593,6 +1596,7 @@ export async function considerHelpFrom(
               return { keep: [], doubt: picks };
             })
           : await splitByWorth(cloudJudge, picks.filter(p => !p.attendance), seg.from, chatLines, {
+            groupContext: describeGroupMembershipContext(seg.from, schedTimetable),
             onReference: (item) => {
               droppedRef.push(item);
               recordBorderlineTodoCandidate({

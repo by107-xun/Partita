@@ -223,7 +223,11 @@ const defaultDeps: ShotDeps = {
     const rd = await import("../readDoc");
     if (ext === "docx") return rd.readDocx(file);
     if (ext === "doc") return rd.readLegacyDoc(file);
-    if (ext === "xlsx") return rd.readXlsx(file);
+    if (ext === "xlsx") {
+      const { effectiveOwnerAliases } = await import("../ownerAliases");
+      const ownerNames = await effectiveOwnerAliases().catch(() => []);
+      return rd.readXlsxSmart(file, { ownerAliases: ownerNames });
+    }
     if (ext === "pptx") return rd.readPptx(file);
     if (ext === "pdf") return rd.readPdf(file);
     const fs = await import("node:fs");

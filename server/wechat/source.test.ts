@@ -679,3 +679,36 @@ test("📢 未勾项目/课程群出现 @所有人 交办任务时自动勾群�
   assert.equal(r.total, 1);
   assert.ok(helps[0]?.includes("麻烦大家把上次的任务完成后发在群里"), "首轮 @所有人 交办消息不再被探针游标吞掉");
 });
+
+test("📢 课程群 @所有人 携带电脑/随堂作业触发自动勾群，回头找群也自动勾上在修课表课程群", async () => {
+  const { urgentAllTaskInGroup } = await import("./source");
+  clean();
+  saveWechatConfig({ enabled: true, groupsOff: ["off_course@chatroom"] });
+
+  assert.ok(
+    urgentAllTaskInGroup(
+      { isGroup: true, name: "企业经营实务" },
+      [msg({ ts: 1200, name: "赵助教", content: "@所有人 各位同学，本课程考核将以随堂作业的形式进行。请大家在后面的课程中均携带电脑。" })],
+      [],
+      ["企业经营实务1班"],
+    ),
+    "课程群携带电脑/随堂作业通知应触发自动勾群",
+  );
+
+  const now = 30 * 86400_000;
+  const day = 86400;
+  const nowSec = now / 1000;
+  const sessions = [
+    { id: "course1@chatroom", name: "企业经营实务", isGroup: true, lastAt: nowSec - day },
+    { id: "off_course@chatroom", name: "技术评估方法", isGroup: true, lastAt: nowSec - day },
+    { id: "silent_other@chatroom", name: "只看不说的闲聊群", isGroup: true, lastAt: nowSec - day },
+  ];
+  const client = fake(sessions, {
+    "course1@chatroom": [msg({ ts: nowSec - 2 * day, name: "赵助教", content: "@所有人 各位同学，下次课请大家携带电脑" })],
+    "off_course@chatroom": [msg({ ts: nowSec - 2 * day, name: "吴老师", content: "@所有人 下周交报告" })],
+    "silent_other@chatroom": [msg({ ts: nowSec - 2 * day, name: "路人", content: "大家好" })],
+  });
+  const joined = await scanPastGroups(now, client, ["企业经营实务1班", "技术评估方法1班"]);
+  assert.deepEqual(joined, ["企业经营实务"], "在修课表课程群即使主人未发言也会被勾上，但手动取消的群与无关群不勾");
+  clean();
+});
