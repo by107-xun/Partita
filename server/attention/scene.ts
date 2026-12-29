@@ -244,7 +244,7 @@ export function meetingLike(
   if (continuing) {
     if (recent.length < 5 || totalChars < 120 || others.length < 70) return false;
     if (gameCallSpeech(allText) && c.coord === 0) return false;
-    if (c.casual >= 5 && c.coord === 0) return false;
+    if (c.coord === 0 && (c.casual >= 3 || dailyHits >= 2 || (c.casual >= 2 && c.strong <= 1))) return false;
     return continuingWithinGrace || meetingCueAlive(recent, now);
   }
   if (recent.length < 6 || totalChars < 140 || others.length < 80) return false;
@@ -460,6 +460,35 @@ export function resumeOf(saved: SavedScene | null, now: number): "resume" | "end
 let sceneFile: string | null = null;
 export function _setSceneFile(p: string | null): void { sceneFile = p; }
 const savedPath = (): string => sceneFile ?? dataPath("scene-state.json");
+const dismissPath = (): string => (sceneFile ? `${sceneFile}.dismiss.json` : dataPath("scene-dismiss.json"));
+
+function persistAutoSceneDismiss(): void {
+  if (!persistOn) return;
+  try {
+    if (!autoSceneDismiss) {
+      fs.rmSync(dismissPath(), { force: true });
+      return;
+    }
+    const p = dismissPath();
+    fs.writeFileSync(`${p}.tmp`, JSON.stringify(autoSceneDismiss), "utf8");
+    fs.renameSync(`${p}.tmp`, p);
+  } catch {  }
+}
+
+function readSavedAutoSceneDismiss(): { until: number; lat?: number; lon?: number } | null {
+  try {
+    const j = JSON.parse(fs.readFileSync(dismissPath(), "utf8")) as { until?: unknown; lat?: unknown; lon?: unknown };
+    if (!Number.isFinite(j.until)) return null;
+    const out: { until: number; lat?: number; lon?: number } = { until: Number(j.until) };
+    if (typeof j.lat === "number" && Number.isFinite(j.lat) && typeof j.lon === "number" && Number.isFinite(j.lon)) {
+      out.lat = j.lat;
+      out.lon = j.lon;
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
 
 function readSavedScene(): SavedScene | null {
   try {
@@ -547,6 +576,7 @@ export function dismissAutoScene(
     until: now + AUTO_SCENE_DISMISS_MS,
     ...(hasFix ? { lat: fix!.lat, lon: fix!.lon } : {}),
   };
+  persistAutoSceneDismiss();
   recentEndedScene = null;
   console.log(`[场合] 主人手动关闭自动课会：未来 ${Math.round(AUTO_SCENE_DISMISS_MS / 60_000)} 分钟内${hasFix ? "在同一地点" : ""}不再按语音/课表自动进入课会`);
   refreshScene(now);
@@ -589,6 +619,7 @@ export function isAutoSceneDismissed(
   if (!autoSceneDismiss) return false;
   if (now >= autoSceneDismiss.until) {
     autoSceneDismiss = null;
+    persistAutoSceneDismiss();
     return false;
   }
   if (
@@ -605,6 +636,7 @@ export function isAutoSceneDismissed(
     );
     if (movedM > AUTO_SCENE_DISMISS_RADIUS_M) {
       autoSceneDismiss = null;
+      persistAutoSceneDismiss();
       return false;
     }
   }
@@ -629,9 +661,17 @@ function persistScene(s: SceneState, now: number): void {
 
 export function restoreScene(now = Date.now()): void {
   persistOn = true;
+  autoSceneDismiss = readSavedAutoSceneDismiss();
+  const dismissed = isAutoSceneDismissed(now);
   const saved = readSavedScene();
   const what = resumeOf(saved, now);
   if (saved && what === "resume") {
+    const hardSaved = saved.scene === "考试" || saved.basis.some((b) => STRONG_BASIS.test(b));
+    if (dismissed && !hardSaved) {
+      try { fs.rmSync(savedPath(), { force: true }); } catch {  }
+      console.log(`[场合] 重启前手动关闭的自动课会仍在冷却中，不再恢复旧的「${saved.scene}」`);
+      return;
+    }
     attentionNow.scene = { scene: saved.scene, basis: saved.basis, since: saved.since, at: now };
     savedScene = saved.scene; savedAt = saved.lastAt; holdUntil = now + SCENE_RESTART_HOLD_MS;
     console.log(`[场合] 重启前在${saved.scene}（已 ${Math.round((now - saved.since) / 60_000)} 分钟），接着算`);

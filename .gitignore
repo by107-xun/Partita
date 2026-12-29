@@ -214,6 +214,7 @@ server/file-habits.json*
 server/dsh-trail.jsonl*
 server/file-trips.json*
 server/scene-state.json
+server/scene-dismiss.json*
 server/sessions.json*
 server/session-texts/
 server/timetable.json*

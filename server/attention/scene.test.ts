@@ -692,4 +692,36 @@ test("🏠🛋️ 2026-12-29 防宿舍室友闲聊误判课会：PPT 交付待�
   assert.equal(refereeOfflineFallback({ cand: "开会", needsRefereeConfirm: false, oneOnOneHint: false, atHomeNow: true }), "无");
   assert.equal(refereeOfflineFallback({ cand: "上课", needsRefereeConfirm: false, oneOnOneHint: false, atHomeNow: true }), "无");
   assert.equal(refereeOfflineFallback({ cand: "上课", needsRefereeConfirm: false, oneOnOneHint: false, atHomeNow: false }), "上课");
+
+  // 5. 会议续期不再被零星工作词 + 宿舍/粗口闲聊吊着不退
+  const zombieDormContinue = [
+    say(320, "你这为什么要起床啊，早饭还没吃呢"),
+    say(260, "之前PPT改完谁都不知道改了什么，确实很难弄", true),
+    say(220, "有的时候感觉保存了其实没保存，翻不到我操很恶心"),
+    say(160, "下午去不去啊，不想去，在宿舍歇会儿得了"),
+    say(90, "找不到这个工具在哪个地方，算了不管了"),
+  ];
+  assert.equal(meetingLike(zombieDormContinue, now, false, true, true), false, "含粗口/起床/宿舍且无会议协调词时不维持开会续期");
+
+  // 6. 手动关闭自动课会后的 45 分钟冷却跨进程重启持久生效，不再恢复旧软场合
+  const { _setSceneFile, dismissAutoScene, isAutoSceneDismissed, restoreScene } = await import("./scene");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "scene-dismiss-"));
+  const file = path.join(dir, "scene-state.json");
+  try {
+    _resetSceneForTest();
+    _setSceneFile(file);
+    restoreScene(now);
+    dismissAutoScene(now, { lat: 31.9051, lon: 118.9181, accuracyM: 30 });
+    fs.writeFileSync(file, JSON.stringify({ scene: "开会", basis: ["会议日程", "实时识别·随身"], since: now - 120_000, lastAt: now - 10_000 }), "utf8");
+    // 模拟大脑重启（内存清空后再从磁盘恢复）
+    _resetSceneForTest();
+    _setSceneFile(file);
+    restoreScene(now + 5 * 60_000);
+    assert.equal(isAutoSceneDismissed(now + 5 * 60_000, { lat: 31.9051, lon: 118.9181, accuracyM: 30 }), true, "重启后 45 分钟同地冷却仍生效");
+    assert.equal(attentionNow.scene, null, "冷却期内重启绝不复活旧的软证据开会状态");
+    assert.equal(fs.existsSync(file), false, "过期/被否决的软场合文件已自动清理");
+  } finally {
+    _resetSceneForTest();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
