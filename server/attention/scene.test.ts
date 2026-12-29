@@ -624,3 +624,72 @@ test("🚕🍽 2026-12-15 散场乘车/餐厅居家闲聊：voiceTail 立即收�
     "居家做饭/旅游/外卖长段说话不应通过领域无关长讲初筛反复唤起语义裁判",
   );
 });
+
+test("🏠🛋️ 2026-12-29 防宿舍室友闲聊误判课会：PPT 交付待办不算开会点、室友吐槽夹带汇报/问题/上节课被点名绝不触发、居家裁判离线保守拒判", async () => {
+  const { lectureLikeWhenScheduled, refereeOfflineFallback } = await import("./scene");
+  const now = Date.parse("2026-12-29T12:13:00+08:00");
+  const say = (secAgo: number, text: string, self = false) => ({ atMs: now - secAgo * 1000, text, self });
+
+  // 1. PPT 交付/制作类待办的截止时间不是正在开的会或正在上的课；明确写「上台/参加」的才算现场课会
+  assert.equal(
+    meetingScheduledAt([{ what: "周四 11:30 专业课汇报：负责 PPT 第 1-3 部分、封面及标明分工", dueAt: new Date(now - 40 * 60_000).toISOString() }], now),
+    false,
+    "PPT 制作/分工交付截止不应触发会议日程",
+  );
+  assert.equal(
+    classScheduledAt([{ what: "周二中午前提交实验课讲稿和报告书", dueAt: new Date(now - 20 * 60_000).toISOString() }], now),
+    false,
+    "提交实验课材料截止不应触发上课日程",
+  );
+  assert.equal(
+    meetingScheduledAt([{ what: "专业课汇报：本人负责第二章上台，PPT补齐姓名", dueAt: new Date(now - 10 * 60_000).toISOString() }], now),
+    true,
+    "明确含「上台」的现场汇报照常命中",
+  );
+
+  // 2. 宿舍室友吐槽（夹带「汇报」「问题」「健身卡」「难吃」「宿舍」和口癖）：即使真有日程在点上也绝不判开会
+  const dormComplaint = [
+    say(240, "我操那家外卖太难吃了，今天早上睡了两觉起来还是懒得去食堂"),
+    say(200, "上个星期那么闲，最近突然说要去找老师汇报了，让我赶工，然他妈还期末"),
+    say(160, "老子不会用啊，反正明天下午再说吧"),
+    say(120, "那你先弄着，我去洗个澡", true),
+    say(80, "行吧，到时候发群里就行"),
+  ];
+  assert.equal(meetingLike(dormComplaint, now, true), false, "宿舍吐槽偶提「汇报」+ 粗口绝不算开会");
+
+  const dormGymChat = [
+    say(260, "我们宿舍可以评为整栋楼最懒宿舍了，三个人一块吃他妈一点钟的饭"),
+    say(210, "挂个课睡到中午牛逼啊"),
+    say(160, "哎你还记不记得我们办健身卡是几号办的，有没有一个月了呀"),
+    say(120, "哦是八号吧，你一月之后可能去不了了", true),
+    say(80, "这跟有没有事情一点关系都没有，问题是你看我都二十天没去过了"),
+    say(40, "我靠，能不能在宿舍把这事干完算了"),
+  ];
+  assert.equal(meetingLike(dormGymChat, now, true), false, "室友聊宿舍/健身卡偶提「问题」绝不算开会");
+  assert.equal(
+    sceneFrom({ meeting: false, meetingScheduled: true, lines: [{ source: "实时识别·随身", lines: dormGymChat }], classScheduled: false }, now).scene,
+    null,
+  );
+
+  // 3. 室友闲聊提起「上节课被点名了」「同学」但整体是零碎对答吐槽：即便课表在点上也不判上课
+  const dormRollCallChat = [
+    say(240, "你去不去啊"),
+    say(220, "不去，懒得去，在宿舍睡觉算了"),
+    say(190, "晚上上节课我就被点名了呀，这节你们同学替我看着点吧"),
+    say(160, "我把答案发给你我不去了", true),
+    say(130, "行吧我手机快没电了，昨天做完康复运动今天好多了"),
+    say(90, "但是那有点尴尬，我都不好意思", true),
+    say(50, "那两门课真难搞，我靠不想去"),
+  ];
+  assert.equal(lectureLikeWhenScheduled(dormRollCallChat, now), false, "室友闲聊提「上节课被点名」绝不触发上课");
+  assert.equal(lectureLike(dormRollCallChat, now), false);
+  assert.equal(
+    sceneFrom({ meeting: false, lines: [{ source: "实时识别·随身", lines: dormRollCallChat }], classScheduled: true }, now).scene,
+    null,
+  );
+
+  // 4. 语义裁判离线（如本地模型未开）且主人在家/宿舍无电脑会议声时：保守拒判，绝不盲进课会
+  assert.equal(refereeOfflineFallback({ cand: "开会", needsRefereeConfirm: false, oneOnOneHint: false, atHomeNow: true }), "无");
+  assert.equal(refereeOfflineFallback({ cand: "上课", needsRefereeConfirm: false, oneOnOneHint: false, atHomeNow: true }), "无");
+  assert.equal(refereeOfflineFallback({ cand: "上课", needsRefereeConfirm: false, oneOnOneHint: false, atHomeNow: false }), "上课");
+});

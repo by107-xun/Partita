@@ -15,7 +15,7 @@ import { coversNight } from "../wherePlace";
 import { resolveSemanticPlace, PLACE_CATEGORY_LABEL } from "../whereSemantic";
 import { metersBetween, trailSince, type Stay } from "../whereTrail";
 import { appTimeAt, getAppTimeZone } from "../timezone";
-import { EXAM_AFTER_MS, MEETING_WORDS, SCHEDULE_AFTER_MS, SCHEDULE_LEAD_MS } from "./scheduleWindow";
+import { EXAM_AFTER_MS, isDeliverablePrepTodo, MEETING_WORDS, SCHEDULE_AFTER_MS, SCHEDULE_LEAD_MS } from "./scheduleWindow";
 import { privacyOn } from "../privacy";
 import { privateViaCloudOn } from "../localModel";
 import { ollamaNativeChat, slotChat } from "../modelRouter";
@@ -102,6 +102,7 @@ export function lectureLike(lines: readonly HeardLine[], now: number, opts: { al
   if (others.length < 200 || mine > others.length * 0.3) return false;
   const c = lectureCues(others);
   if (isNonClassAmbientNoise(others, c.strong)) return false;
+  if (c.strong < 3 && (meetingCues(others).casual >= 2 || countTransitOrDailyCues(others) >= 2)) return false;
   if (!opts.allowOneOnOneCheck && isOneOnOnePersonalTalk(others)) return false;
   return c.strong >= 2 && monologueLike(lines, now);
 }
@@ -111,10 +112,12 @@ export function lectureLikeWhenScheduled(lines: readonly HeardLine[], now: numbe
   if (others.length < 120 || mine > others.length * 0.3) return false;
   const c = lectureCues(others);
   if (isNonClassAmbientNoise(others, c.strong)) return false;
-  if (c.strong >= 1) return true;
+  if (c.strong < 3 && (meetingCues(others).casual >= 2 || countTransitOrDailyCues(others) >= 2)) return false;
+  if (c.strong >= 2 && monologueLike(lines, now)) return true;
   if (!opts.allowOneOnOneCheck && isOneOnOnePersonalTalk(others)) return false;
   const dialogueHits = (others.match(DIALOGUE_TURN_CUE) ?? []).length;
   if (dialogueHits >= 2) return false;
+  if (c.strong >= 1 && monologueLike(lines, now)) return true;
   if (c.weak >= 2 && monologueLike(lines, now)) return true;
   if (c.weak >= 1 && c.teachKinds >= 2 && monologueLike(lines, now)) return true;
   return others.length >= 180 && c.teachKinds >= 3 && monologueLike(lines, now, 0.35);
@@ -127,8 +130,8 @@ export function othersTalking(lines: readonly HeardLine[], now: number): boolean
 
 const MEETING_COORD_CUE = /议程|分工|排期|截止|评审|对齐|同步一下|待办|跟进|例会|周会|站会|组会|里程碑|下一阶段|下一步计划|复盘|统筹|时间节点|谁负责|谁来负责/gi;
 const MEETING_WORK_CUE = /进度|汇报|方案|需求|交付|上线|负责|落地|甲方|项目|文献|综述|模型|表格|excel|ppt|汇总|提取|指标|测算/gi;
-const MEETING_CASUAL_CUE = /我操|卧槽|牛逼|傻逼|他妈|算命|打游戏|排位|青铜|开黑|吃饭|吃啥|奶茶|买一个|搞钱|哈哈|笑死|好爽|要是我|等以后|等有钱|聊聊天|闲聊/gi;
-const EXIT_TRANSIT_OR_DAILY_CUE = /请准备下车|下一站|准备下车|到站了|打车|叫车|滴滴|网约车|转车|换乘|坐地铁|下地铁|坐电梯|下楼|散场|散会了|下课了|走吧|回去了|回家吧|结账|买单|点菜|点餐|服务员|拿外套|酒店|机票|高铁|火车|旅游|景点|做饭|炒菜|洗碗|外卖|拿快递|取快递|超市|买菜|还多少钱|转给你|AA/gi;
+const MEETING_CASUAL_CUE = /我操|卧槽|我靠|老子|牛逼|傻逼|他妈|算命|打游戏|排位|青铜|开黑|吃饭|吃啥|难吃|奶茶|买一个|搞钱|哈哈|笑死|好爽|要是我|等以后|等有钱|聊聊天|闲聊|宿舍|舍友|室友|健身卡|办卡|洗澡|睡觉|赖床|睡懒觉|起床|宿管|点外卖|叫外卖|懒得去|不想去/gi;
+const EXIT_TRANSIT_OR_DAILY_CUE = /请准备下车|下一站|准备下车|到站了|打车|叫车|滴滴|网约车|转车|换乘|坐地铁|下地铁|坐电梯|下楼|散场|散会了|下课了|走吧|回去了|回家吧|结账|买单|点菜|点餐|服务员|拿外套|酒店|机票|高铁|火车|旅游|景点|做饭|炒菜|洗碗|外卖|拿快递|取快递|超市|买菜|还多少钱|转给你|AA|宿舍|舍友|室友|健身卡|洗澡|赖床|睡懒觉|难吃/gi;
 
 export function countTransitOrDailyCues(text: string): number {
   return (text.match(EXIT_TRANSIT_OR_DAILY_CUE) ?? []).length;
@@ -213,7 +216,7 @@ export function keynoteConferenceLike(lines: readonly HeardLine[], now: number):
   return c.keynoteKinds >= 5 && c.keynoteHits >= 10;
 }
 
-const SCHEDULED_DISCUSSION_CUE = /资料|框架|核对|结论|想法|部分|内容|总结|整理|问题|修改|版本|安排|计划|任务|测试|设计|实验|数据|结果|流程|文档|代码|接口|演示|分析|对比|核查|确认|对接|下一步|汇报|方案|进度|文献|综述|模型|表格|工作|研究/i;
+const SCHEDULED_DISCUSSION_CUE = /资料|框架|核对|结论|想法|部分|内容|总结|整理|问题|修改|版本|安排|计划|任务|测试|设计|实验|数据|结果|流程|文档|代码|接口|演示|分析|对比|核查|确认|对接|下一步|汇报|方案|进度|文献|综述|模型|表格|工作|研究/gi;
 
 export function meetingLike(
   lines: readonly HeardLine[],
@@ -227,11 +230,16 @@ export function meetingLike(
   const totalChars = others.length + mine;
   const allText = recent.map((l) => l.text).join("");
   const c = meetingCues(allText);
+  const dailyHits = countTransitOrDailyCues(allText);
   if (scheduled) {
     if (recent.length < 4 || totalChars < 80 || others.length < 50) return false;
     if (gameCallSpeech(allText)) return false;
-    if ((c.casual >= 2 && c.coord === 0 && c.strong === 0) || (c.casual >= 3 && c.coord === 0) || (c.casual >= 5 && c.coord < 2)) return false;
-    return c.coord >= 1 || c.strong >= 1 || SCHEDULED_DISCUSSION_CUE.test(allText);
+    if (c.coord === 0 && (c.casual >= 2 || dailyHits >= 2 || isOneOnOnePersonalTalk(others))) return false;
+    if (c.casual >= 5 && c.coord < 2) return false;
+    if (c.coord >= 1 || c.strong >= 2) return true;
+    const distinctDisc = new Set((allText.match(SCHEDULED_DISCUSSION_CUE) ?? []).map((w) => w.toLowerCase())).size;
+    if (c.strong >= 1) return c.casual === 0 && distinctDisc >= 2;
+    return c.casual === 0 && distinctDisc >= 3;
   }
   if (continuing) {
     if (recent.length < 5 || totalChars < 120 || others.length < 70) return false;
@@ -251,7 +259,7 @@ export function meetingLike(
 export function meetingScheduledAt(todos: readonly { what: string; dueAt?: string }[], now: number): boolean {
   return todos.some((t) => {
     const due = t.dueAt ? Date.parse(t.dueAt) : NaN;
-    return Number.isFinite(due) && MEETING_WORDS.test(t.what) && now >= due - SCHEDULE_LEAD_MS && now <= due + SCHEDULE_AFTER_MS;
+    return Number.isFinite(due) && !isDeliverablePrepTodo(t.what) && MEETING_WORDS.test(t.what) && now >= due - SCHEDULE_LEAD_MS && now <= due + SCHEDULE_AFTER_MS;
   });
 }
 
@@ -390,7 +398,7 @@ const CLASS_WORDS = /上课|课程|第[一二三四五六七八九十\d]+节|实
 export function classScheduledAt(todos: readonly { what: string; dueAt?: string }[], now: number): boolean {
   return todos.some((t) => {
     const due = t.dueAt ? Date.parse(t.dueAt) : NaN;
-    return Number.isFinite(due) && CLASS_WORDS.test(t.what) && now >= due - 10 * 60_000 && now <= due + 120 * 60_000;
+    return Number.isFinite(due) && !isDeliverablePrepTodo(t.what) && CLASS_WORDS.test(t.what) && now >= due - 10 * 60_000 && now <= due + 120 * 60_000;
   });
 }
 
@@ -669,7 +677,7 @@ export const SCENE_REFEREE_SYSTEM = `你是主人的场合入口语义裁判。�
 判断标准（适用于学生、职场、自由职业等一切用户）：
 - "上课"：确实在听面向全班/多人的授课、讲座、学术报告、培训，或真正的一对一学术/技能教学辅导（核心内容是讲知识点、临床/科研/工程数据、解题、评论文/方案）。
 - "开会"：确实在与主人相关的工作例会、项目评审、课题组会、团队分工对齐，或线下行业大会、峰会、学术研讨会、专题报告会、论坛中。
-- "无"：旁人一对一私人谈话（如辅导员/主管/HR 找别人谈考勤、补助、绩效、请假、家常）、办公室远场无关聊天、买东西/点餐/日常闲聊、在家看电视/刷短视频/听播客外放，或与主人明显无关的背景说话。
+- "无"：宿舍/家里与室友或家人的日常闲聊与吐槽（即使聊到上课、点名、考试、作业或汇报）、旁人一对一私人谈话（如辅导员/主管/HR 找别人谈考勤、补助、绩效、请假、家常）、办公室远场无关聊天、买东西/点餐/办卡、在家看电视/刷短视频/听播客外放，或与主人明显无关的背景说话。
 
 只输出一行合法 JSON（不要多余解释）：
 {"scene":"上课"|"开会"|"无","reason":"15字以内说明原因"}`;
@@ -762,6 +770,15 @@ export function _setSceneEntryRefereeForTest(fn: SceneEntryRefereeFn | null): vo
   refereeCache = null;
 }
 
+export function refereeOfflineFallback(opts: {
+  cand: "上课" | "开会";
+  needsRefereeConfirm: boolean;
+  oneOnOneHint: boolean;
+  atHomeNow: boolean;
+}): "上课" | "开会" | "无" {
+  return (opts.needsRefereeConfirm || opts.oneOnOneHint || opts.atHomeNow) ? "无" : opts.cand;
+}
+
 function shouldVerifyVoiceEntry(
   prevScene: Scene | null,
   candidateScene: Scene | null,
@@ -816,21 +833,23 @@ export function refreshScene(now = Date.now()): SceneState {
     idleSec: envState.envIdleSec,
   }, now);
   let semPlaceNow: ReturnType<typeof resolveSemanticPlace> = null;
-  try { semPlaceNow = resolveSemanticPlace(currentWhere(now), now); } catch {  }
+  const fixNowForHome = currentWhere(now);
+  try { semPlaceNow = resolveSemanticPlace(fixNowForHome, now); } catch {  }
+  let atHomeNow = false;
+  try {
+    atHomeNow = semPlaceNow?.category === "home" || isAtOvernightHome(trailSince(now - 14 * 86_400_000), fixNowForHome, now);
+  } catch {  }
   let dormNotInClassroom = false;
   if (classScheduled && CAMPUS_CLASSROOM_PLACE_RE.test(scheduledEntryPlace)) {
     try {
-      const fixNow = currentWhere(now);
       const semPlace = semPlaceNow;
       if (semPlace?.category === "work") {
         dormNotInClassroom = true;
-      } else {
-        const atHome = semPlace?.category === "home" || isAtOvernightHome(trailSince(now - 14 * 86_400_000), fixNow, now);
-        if (atHome) {
-          const h = healthSummaryView(now, false);
-          const watchChargingOffWrist = h.charging === true && h.onWrist === false;
-          if (watchChargingOffWrist || pcEntertainmentBleed) dormNotInClassroom = true;
-        }
+      } else if (atHomeNow) {
+        const h = healthSummaryView(now, false);
+        const watchChargingOffWrist = h.charging === true && h.onWrist === false;
+        const highConfHome = semPlace?.category === "home" && (semPlace.confidence ?? 0) >= 0.8;
+        if (watchChargingOffWrist || pcEntertainmentBleed || highConfHome) dormNotInClassroom = true;
       }
     } catch {  }
   }
@@ -995,7 +1014,7 @@ export function refreshScene(now = Date.now()): SceneState {
               console.log(`[场合·语义裁判] 候选「${cand}」→ 判定「${verdict.scene}」（${verdict.reason || "语义核验"}）`);
               if (verdict.scene !== "无") refreshScene(tNow + 1000);
             } else {
-              const fb: "上课" | "开会" | "无" = (needsRefereeConfirm || oneOnOneHint) ? "无" : cand;
+              const fb = refereeOfflineFallback({ cand, needsRefereeConfirm, oneOnOneHint, atHomeNow });
               refereeCache = { verdict: fb, until: tNow + (fb === "无" ? SCENE_REFEREE_VETO_MS : SCENE_REFEREE_APPROVE_MS), reason: "裁判降级规则兜底" };
               if (fb !== "无") refreshScene(tNow + 1000);
             }

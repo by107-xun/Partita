@@ -9,3 +9,12 @@ export const SCHEDULE_LEAD_MS = 15 * 60_000;
 export const SCHEDULE_AFTER_MS = 90 * 60_000;
 
 export const EXAM_AFTER_MS = 120 * 60_000;
+
+const DELIVERABLE_PREP_RE = /交付|上传|发出|发群|撰写|拍摄|制作|提交|写完|领取|收集|录制|整理|下载|打印|填表|登记|封面|标明分工|分工|材料|文档|文件|讲稿|PPT|报告书|负责.{0,8}(?:第|部分|章节|PPT|讲稿|文档|材料)/i;
+const LIVE_ATTEND_VERB_RE = /上台|参加|出席|参会|到场|去听|去上|旁听|入场|主讲|宣讲/;
+
+/** True when a todo's dueAt is a prep/submission deadline (e.g. PPT hand-in) rather than a live meeting/class. */
+export function isDeliverablePrepTodo(what: string): boolean {
+  if (!what) return false;
+  return DELIVERABLE_PREP_RE.test(what) && !LIVE_ATTEND_VERB_RE.test(what);
+}
