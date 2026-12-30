@@ -15,6 +15,7 @@ import { sharesConcreteTopic } from "./chatFollowup";
 import { matchesCourseName, normCourseGroupToken } from "./collectiveRelevance";
 import { ledgerFromTodo, slotDisplayLabel } from "./taskDivision";
 import { findEntitiesInText, queryRelatedCurrentEdges } from "../memory/entityGraph";
+import { ownerAliases } from "../ownerAliases";
 
 export interface PrepChecklistItem {
   kind: "weather" | "file" | "essential" | "clue" | "course" | "division";
@@ -183,6 +184,7 @@ export interface PrepCardDeps {
   recentObsLookup?: (now: number) => Array<{ fromMs: number; sourceLabel: string; statement: string }>;
   courseObsLookup?: (now: number) => Array<{ fromMs: number; sourceLabel: string; statement: string }>;
   sessionsLookup?: () => readonly SessionRecord[];
+  ownerAliases?: readonly string[];
 }
 
 interface UpcomingClassSlot {
@@ -286,6 +288,9 @@ export function buildActionablePrepCards(deps: PrepCardDeps = {}): ActionablePre
         ? []
         : (() => { try { return listSessions(); } catch { return []; } })();
 
+  const resolvedOwnerAliases = deps.ownerAliases ?? (() => {
+    try { return ownerAliases().map((a) => a.alias); } catch { return []; }
+  })();
   const cards: ActionablePrepCard[] = [];
   const coveredClassIds = new Set<string>();
 
@@ -329,7 +334,7 @@ export function buildActionablePrepCards(deps: PrepCardDeps = {}): ActionablePre
       });
     }
 
-    const divLedger = ledgerFromTodo(t.what, t.originNote || "");
+    const divLedger = ledgerFromTodo(t.what, t.originNote || "", resolvedOwnerAliases);
     const divisionHint = divLedger.ownerSlots.size
       ? [...divLedger.ownerSlots].map(slotDisplayLabel).join("、")
       : "";
@@ -338,6 +343,12 @@ export function buildActionablePrepCards(deps: PrepCardDeps = {}): ActionablePre
         kind: "division",
         status: "info",
         text: `你负责的部分：${divisionHint}`,
+      });
+    } else if (divLedger.peerSlots.get("role:present")) {
+      checklist.push({
+        kind: "division",
+        status: "info",
+        text: `本组汇报主讲：${divLedger.peerSlots.get("role:present")}（非你上台）`,
       });
     }
 

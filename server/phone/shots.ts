@@ -140,6 +140,7 @@ export function fileStatement(name: string, text: string): string {
 }
 
 const STATUS_BAR_NOISE_RE = /^(?:(?:[\d.]+|[KMG]?B\/s|5G|4G|3G|WiFi|WLAN|HD|VoLTE|\d{1,3}%|\d{1,2}[:：]\d{2})(?:\s+|$))+$/i;
+const PARTITA_SELF_NOTIFICATION_RE = /(?:临场准备[·•]\s*\d{1,2}[:：]\d{2}|早安[·•]\s*今日出发简报|约\s*\d+(?:\.\d+)?\s*小时后\s*[（(]\d{1,2}[:：]\d{2}[）)]\s*[『「]|这段时间共留存\s*\d+\s*条记忆|桌宠协助完成\s*\d+\s*次任务|桌宠[：:]\s*已连云端|随身听[：:]\s*在录|实时陪伴[：:]\s*在听|近期关注[：:]\s*\d{1,2}月\d{1,2}日|共\d+节课[，,]首节\d{1,2}[:：]\d{2})/;
 const RATIO_BADGE_RE = /^\d{1,3}\s*\/\s*\d{1,3}$/;
 const OWNER_SELECTION_BADGE_RE = /^(?:已抽中|中签|已选中|已选|已中|已认领|我已选|我的|已报名|已接龙)$/;
 const SHORT_SIGNAL_LINE_RE = /^(?:已抽中|中签|已选中|已选|已中|已认领|我已选|我的|负责人|已报名|已接龙|未提交|待提交|已提交|分工|截止)$/;
@@ -150,6 +151,7 @@ export function todoPoints(text: string): string[] {
   let lastItemIdx = -1;
   for (const line of rawLines) {
     if (STATUS_BAR_NOISE_RE.test(line)) continue;
+    if (PARTITA_SELF_NOTIFICATION_RE.test(line)) continue;
     if (isWechatQrBoilerplate(line)) continue;
     if (RATIO_BADGE_RE.test(line)) continue;
     const navMatch = /^[<‹←]\s*([^\s<‹←]{2,24})$/.exec(line);

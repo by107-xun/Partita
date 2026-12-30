@@ -222,3 +222,19 @@ test("📋 群接龙逐行认领：即使由队友续接发出整张接龙，含
   assert.equal(hasOwnerAcceptedReassignment(new Set(["part:3"]), [solitaireMsg], ["林小橙"]), true);
   assert.equal(hasOwnerAcceptedReassignment(new Set(["part:1"]), [solitaireMsg], ["林小橙"]), false);
 });
+
+test("🎤 汇报人归属准确识别：标题含「PPT讲稿已发群」且原委写明他人为汇报人时，绝不误判主人为汇报主讲", () => {
+  const what = "行业法规21组汇报：核心制度PPT讲稿已发群，到场纸质手签";
+  const note = "微信原话（微信群「行业法规小组」，2026/12/29 12:43）：已发成品PPT与19页讲稿（汇报人：赵同学，12月30日09:55上课）";
+
+  const ledger = ledgerFromTodo(what, note, ["林小橙"]);
+  assert.equal(ledger.ownerSlots.has("role:present"), false, "仅说讲稿已发群且汇报人是队友，绝不能算主人负责汇报主讲");
+  assert.equal(ledger.peerSlots.get("role:present"), "赵同学", "应把显式具名汇报人归到 peerSlots");
+
+  const selfPresenting = ledgerFromTodo(
+    "12.29政策分析18组汇报：本人负责第二章上台，PPT补学号",
+    "微信原话：汇报人：林小橙",
+    ["林小橙"],
+  );
+  assert.equal(selfPresenting.ownerSlots.has("role:present"), true, "明确由主人上台/汇报人为主人时仍正常标记 role:present");
+});

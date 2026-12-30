@@ -184,7 +184,7 @@ const ROLE_SPECS: readonly RoleSpec[] = [
   {
     slot: "role:present",
     label: "汇报主讲",
-    re: /(?:(?:上台|负责|主讲|代表).{0,4}(?:汇报|演讲|展示|讲演|答辩|pre\b)|(?:讲稿|演讲稿|主讲人|汇报人))/i,
+    re: /(?:(?:上台|负责|主讲|代表|本人).{0,6}(?:上台|汇报|演讲|展示|讲演|答辩|pre\b)|(?:负责|担任|当|做|作为).{0,4}(?:主讲人?|汇报人|发言人)|上台(?:讲|展示|汇报|答辩))/i,
   },
   {
     slot: "role:literature",
@@ -347,7 +347,21 @@ export function mergeDivisionLedgers(...ledgers: readonly (DivisionLedger | unde
   return out;
 }
 
-export function parseDivisionLedger(text: string): DivisionLedger {
+const NAMED_PRESENTER_RE = /(?:(?:汇报人|主讲人|发言人|主讲)[：:]\s*([\u4e00-\u9fff]{2,4})|由\s*([\u4e00-\u9fff]{2,4})\s*(?:上台|主讲|负责汇报|汇报|演讲|答辩))/g;
+const SELF_ROLE_WORD_RE = /^(?:本人|自己|我|主人|我方)$/;
+const NON_PERSON_ROLE_WORD_RE = /^(?:待定|未定|暂无|抽签|随机|全体|全员|大家|同学|老师|组长|每组|小组|各组|代表|勇士|壮士|一人|两人|两名)$/;
+
+function isOwnerNameMatch(name: string, aliases: readonly string[]): boolean {
+  const clean = name.trim();
+  if (!clean) return false;
+  if (SELF_ROLE_WORD_RE.test(clean)) return true;
+  return aliases.some((a) => {
+    const t = a.trim();
+    return t.length >= 2 && (clean === t || clean.includes(t) || t.includes(clean));
+  });
+}
+
+export function parseDivisionLedger(text: string, ownerAliases: readonly string[] = []): DivisionLedger {
   const out = emptyDivisionLedger();
   const s = String(text || "");
   if (!s) return out;
@@ -384,12 +398,24 @@ export function parseDivisionLedger(text: string): DivisionLedger {
     }
   }
 
+  // 解析显式具名汇报人/主讲人（如「汇报人：周某」「由周某主讲」）：非主人别名则归为他人分工
+  NAMED_PRESENTER_RE.lastIndex = 0;
+  for (const m of s.matchAll(NAMED_PRESENTER_RE)) {
+    const name = (m[1] || m[2] || "").trim();
+    if (!name || NON_PERSON_ROLE_WORD_RE.test(name)) continue;
+    if (isOwnerNameMatch(name, ownerAliases)) {
+      out.ownerSlots.add("role:present");
+    } else if (!out.ownerSlots.has("role:present")) {
+      out.peerSlots.set("role:present", name);
+    }
+  }
+
   for (const slot of out.ownerSlots) out.peerSlots.delete(slot);
   return out;
 }
 
-export function ledgerFromTodo(what: string, originNote = ""): DivisionLedger {
-  const fromNote = parseDivisionLedger(originNote);
+export function ledgerFromTodo(what: string, originNote = "", ownerAliases: readonly string[] = []): DivisionLedger {
+  const fromNote = parseDivisionLedger(`${what}\n${originNote}`, ownerAliases);
   const out = mergeDivisionLedgers(fromNote);
   if (!isUnclaimedDivisionPlaceholderTodo(what)) {
     const whatNumbered = extractNumberedDivisionSlots(what);

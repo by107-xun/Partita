@@ -218,6 +218,35 @@ test("🎒 事件前 2 小时跨源预检：无异常绝对静默；缺稿/群�
     recentObsLookup: () => [],
   });
   assert.equal(dup, null);
+
+  // 回归：标题写「PPT讲稿已发群」且原委写明「汇报人：赵同学」时，临场准备卡绝不误说「你负责 汇报主讲」
+  const nonSpeakerTodo: TodoRow = {
+    ...cleanTodo,
+    id: 303,
+    what: "行业法规21组汇报：核心制度PPT讲稿已发群，到场纸质手签",
+    dueAt: new Date(now + 100 * 60_000).toISOString(),
+    originNote: "微信原话（微信群「行业法规小组」，2026/12/29 12:43）：已发成品PPT与19页讲稿（汇报人：赵同学，12月30日09:55上课）",
+  };
+  const nonSpeakerCards = buildActionablePrepCards({
+    now,
+    todos: [nonSpeakerTodo],
+    timetableEntries: [],
+    weather: { tempC: 3, lowC: 2, highC: 10, code: "cloudy", label: "阴", updatedAt: now },
+    privacy: false,
+    readyFilesLookup: () => [],
+    recentObsLookup: () => [],
+    ownerAliases: ["林小橙"],
+  });
+  assert.equal(nonSpeakerCards.length, 1);
+  assert.equal(nonSpeakerCards[0].divisionHint, undefined, "非主人主讲时不应设置 divisionHint");
+  assert.ok(
+    nonSpeakerCards[0].checklist.some((c) => c.kind === "division" && c.text.includes("本组汇报主讲：赵同学")),
+    "清单应清晰标明他人为主讲而非主人",
+  );
+  assert.ok(
+    !nonSpeakerCards[0].checklist.some((c) => c.text.includes("你负责")),
+    "绝不能出现「你负责」误报",
+  );
 });
 
 test("🎒 事件前 2 小时预检去重持久化：大脑重启后不再重复推送同一课程的临场准备提醒", () => {
