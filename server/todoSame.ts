@@ -54,7 +54,7 @@ export const SAME_TODO_SYSTEM = `你在帮一个人整理待办：判断【新�
 课堂/群聊里先记下的某门课作业或项目，后来教务/学习平台（如学习通/雨课堂等）又发了同一门课的作业通知 → 是同一件事。
 群聊里先记下的「查看/打开/填写某群里的小程序/文档/问卷」占位待办，后来通过截图或看屏读出该小程序里的具体任务与截止时间 → 是同一件事（合并升级，不要另建一条）。
 同一会话短时间内（几分钟到半小时内）先泛说一件事、紧接着把同一件事具体细化到地点或具体分工（如先说「一起打扫卫生」，紧接着说「去某处擦剩下的玻璃」；先说「聊聊方案」，接着说「看第二页预算」）→ 是同一件事。
-两个人各托他办一件同类的事（哪怕都是同一天办同类物件，如甲托办甲的报销单/快递/签字，乙另托送乙桌上的报销单/快递/签字，只要托办人或物件来源不同就得办两份）、同一个人交代的两件不同的事、不同课程的作业/汇报/PPT（如「公共政策实务」vs「技术评估方法」、「行业法规实务」vs「技术评估方法」）、同一门课的不同交付/里程碑（如课堂现场汇报/上台 vs 另一截止日的文字版报告/小论文提交；或同课不同分工部分如第1-3部分 vs 第7-9部分）、同一门课的不同场次或不同性质活动（如签到/考勤/点名/投票/抢答 vs 作业/项目/汇报/考试，或平时作业 vs 考试）、排班表/巡考表/考试安排里不同日期或不同场次的班次（如 1月4日 14:00 场次 vs 1月6日 9:00 场次）、去同一个地方办不同的事、同一个活动里要另外做的准备（带东西、交材料、填表、交钱）跟到场本身 → 不是。拿不准就答 0。只输出 JSON：{"same": 编号}，没有同一件事就是 {"same": 0}。`;
+两个人各托他办一件同类的事（哪怕都是同一天办同类物件，如甲托办甲的报销单/快递/签字，乙另托送乙桌上的报销单/快递/签字，只要托办人或物件来源不同就得办两份）、同一个人交代的两件不同的事、不同课程的作业/汇报/PPT（如「公共政策实务」vs「技术评估方法」、「行业法规实务」vs「技术评估方法」）、同一门课的不同交付/里程碑（如课堂现场汇报/上台 vs 另一截止日的文字版报告/小论文提交；或同课不同分工部分如第1-3部分 vs 第7-9部分）、同一门课的不同场次或不同性质活动（如签到/考勤/点名/投票/抢答 vs 作业/项目/汇报/考试，或平时作业 vs 考试）、排班表/巡考表/考试安排里不同日期或不同场次的班次（如 1月4日 14:00 场次 vs 1月6日 9:00 场次）、不同考务岗位（如「巡考」vs「帮忙监考」）、去同一个地方办不同的事、同一个活动里要另外做的准备（带东西、交材料、填表、交钱）跟到场本身 → 不是。拿不准就答 0。只输出 JSON：{"same": 编号}，没有同一件事就是 {"same": 0}。`;
 
 export const SAME_CHAT_SYSTEM = `同一段微信聊天被读了两遍（一遍是手机截图，一遍是聊天记录本身），各抽出了一条待办。判断这两条是不是在说【同一项事情】（同一个申请 / 同一份材料 / 同一个活动 / 同一件差事）。
 一条写「去问谁」「先准备什么」、一条写「几号前办完」，只要是同一项事情 → 是。说的是两项不同的事情（一个报名、一个交作业）→ 不是。
@@ -396,6 +396,25 @@ export function distinctMilestoneObligationConflict(fresh: TodoForSame, cand: To
   return false;
 }
 
+const SCHEDULED_DUTY_OR_SHIFT_RE = /(?:巡考|监考|值(?:早|中|晚|夜)?班|坐班|排班|考试|测验|汇报|答辩|面试|开会|组会|例会|上课|演出|航班|高铁|火车|就诊|复诊|体检)/;
+
+export function distinctDutyRoleConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
+  const a = String(fresh.what ?? "");
+  const b = String(cand.what ?? "");
+  const aPatrol = /巡考/.test(a) && !/监考/.test(a);
+  const bPatrol = /巡考/.test(b) && !/监考/.test(b);
+  const aProctor = /监考/.test(a) && !/巡考/.test(a);
+  const bProctor = /监考/.test(b) && !/巡考/.test(b);
+  return (aPatrol && bProctor) || (aProctor && bPatrol);
+}
+
+export function distinctScheduledShiftConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
+  if (!distinctScheduledSessionConflict(fresh, cand)) return false;
+  if (RESCHEDULE_PHRASE_RE.test(cand.quote ?? "") || RESCHEDULE_PHRASE_RE.test(cand.what ?? "")) return false;
+  if (/按第二天算的/.test(`${fresh.quote ?? ""} ${cand.quote ?? ""}`)) return false;
+  return SCHEDULED_DUTY_OR_SHIFT_RE.test(fresh.what ?? "") && SCHEDULED_DUTY_OR_SHIFT_RE.test(cand.what ?? "");
+}
+
 export function hardMergeConflict(
   fresh: TodoForSame,
   cand: TodoForSame,
@@ -407,6 +426,8 @@ export function hardMergeConflict(
     || distinctCourseNameConflict(fresh, cand, entries)
     || distinctDivisionSlotConflict(fresh, cand)
     || distinctMilestoneObligationConflict(fresh, cand)
+    || distinctDutyRoleConflict(fresh, cand)
+    || distinctScheduledShiftConflict(fresh, cand)
   );
 }
 

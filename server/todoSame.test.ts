@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { JudgeChat } from "./judge/JudgeChat";
-import { SAME_TODO_SYSTEM, distinctCourseActivityConflict, distinctCourseNameConflict, distinctDivisionSlotConflict, distinctMilestoneObligationConflict, findSameTodo, fromNote, listSame, parseSame, pickSame, planPicks, sameTodoUser, topSimilar, type PoolRef, type TodoForSame } from "./todoSame";
+import { SAME_TODO_SYSTEM, distinctCourseActivityConflict, distinctCourseNameConflict, distinctDivisionSlotConflict, distinctDutyRoleConflict, distinctMilestoneObligationConflict, distinctScheduledShiftConflict, findSameTodo, fromNote, listSame, parseSame, pickSame, planPicks, sameTodoUser, topSimilar, type PoolRef, type TodoForSame } from "./todoSame";
 
 function fakeJudge(same: (fresh: string, cand: string) => boolean, calls: string[] = []): JudgeChat {
   return async ({ user }) => {
@@ -497,4 +497,37 @@ test("🛡 期末周相近事项防误合并铁律：不同课程、现场汇报
   const lotterySwap: TodoForSame = { what: "按抽签结果负责星图技术评估 PPT 第 1-3 部分", quote: "我抽中选项1，改为负责1-3部分" };
   const oldPart5: TodoForSame = { what: "星图技术评估 PPT 第 5 部分制作" };
   assert.equal(distinctDivisionSlotConflict(lotterySwap, oldPart5), false, "明确抽签改派允许合并升级");
+
+  // 4) 排班多日班次（1/12 巡考 vs 1/4 巡考）及不同岗位（1/13 上午巡考 vs 1/13 下午监考）硬拦截，但同日 1/4 巡考允许合并细化时间
+  const patrolJan4Old: TodoForSame = {
+    what: "1月4日参加期末周助理巡考（26级组，考前30分钟到宿管处等候）",
+    dueAt: "2027-01-04T00:30:00.000Z",
+    from: "微信群「26级学生骨干群」",
+  };
+  const patrolJan4New: TodoForSame = {
+    what: "1月4日13:30到宿舍等候，14:00-16:00巡考B302/B310/B311/B313",
+    dueAt: "2027-01-04T05:30:00.000Z",
+    from: "手机截图",
+  };
+  const patrolJan12New: TodoForSame = {
+    what: "1月12日8:30到宿舍等候，9:00-11:00巡考E302/E303/E304/E306",
+    dueAt: "2027-01-12T00:30:00.000Z",
+    from: "手机截图",
+  };
+  const proctorJan13: TodoForSame = {
+    what: "1月13日下午14-16点去B311帮忙监考（张老师安排）",
+    dueAt: "2027-01-13T06:00:00.000Z",
+    from: "微信·张老师",
+  };
+  const patrolJan13New: TodoForSame = {
+    what: "1月13日8:30到宿舍等候，9:00-11:00巡考B302/B310/B311/B313/B411",
+    dueAt: "2027-01-13T00:30:00.000Z",
+    from: "手机截图",
+  };
+  assert.equal(distinctScheduledShiftConflict(patrolJan12New, patrolJan4Old), true, "不同日期的巡考班次不得并进旧巡考");
+  assert.equal(distinctScheduledShiftConflict(patrolJan4New, patrolJan4Old), false, "同日 1/4 巡考允许合并细化钟点");
+  assert.equal(distinctDutyRoleConflict(patrolJan13New, proctorJan13), true, "同日巡考与监考属于不同考务岗位不得合并");
+  assert.equal(await listSame(patrolJan12New, [patrolJan4Old], alwaysSameJudge, mockTT), -1);
+  assert.equal(await listSame(patrolJan13New, [patrolJan4Old, proctorJan13], alwaysSameJudge, mockTT), -1);
+  assert.equal(await listSame(patrolJan4New, [patrolJan4Old], alwaysSameJudge, mockTT), 0, "同日 1/4 巡考可命中旧条目升级时间");
 });

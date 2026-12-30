@@ -1030,6 +1030,13 @@ export function parseFollowups(
     if (state === "time") {
       const when = String(o.when ?? "").trim();
       if (!when || !sq(quote).includes(sq(when))) continue;
+      // 严禁把「巡考」排班表时间误覆盖到「监考」待办上（或反向）
+      const itemIsProctorOnly = /监考/.test(item.what) && !/巡考/.test(item.what);
+      const itemIsPatrolOnly = /巡考/.test(item.what) && !/监考/.test(item.what);
+      const batchHeaderBlob = `${points.slice(0, 6).join(" ")} ${quote}`;
+      const batchIsPatrolOnly = /巡考/.test(batchHeaderBlob) && !/监考/.test(batchHeaderBlob);
+      const batchIsProctorOnly = /监考/.test(batchHeaderBlob) && !/巡考/.test(batchHeaderBlob);
+      if ((itemIsProctorOnly && batchIsPatrolOnly) || (itemIsPatrolOnly && batchIsProctorOnly)) continue;
       if (forbiddenPeerDivisionMutation({
         oldWhat: item.what,
         quote,

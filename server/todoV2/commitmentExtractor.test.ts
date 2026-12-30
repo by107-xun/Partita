@@ -946,3 +946,57 @@ test("📊 Todo V2 回归：多场次排班表格放宽条数上限保留全部 
   assert.equal(parsed.length, 6, "多场次排班表格不得被 5 条硬上限截断");
   assert.ok(!parsed[0].what.startsWith("2027-01-04 "), "标题不应重复拼接 ISO 日期前缀");
 });
+
+test("📊 Todo V2 回归：手机截图中的在线排班表自动启用多场次大预算，且 JSON 截断时能抢救已完整的班次", () => {
+  const shotPoints = [
+    "巡考安排表2027",
+    "www.kdocs.cn",
+    "Sheet1",
+    "A B C D E F",
+    "1 日期 考试时间 巡考考场 到达宿舍时间 A B",
+    "2 1月4日 14:00 - 16:00 B302, B310, B311, B313 13:30 队友甲 林小橙",
+    "3 1月6日 9:00 - 11:00 D203, D211, D212 8:30 队友甲 队友乙",
+    "4 1月10日 9:00 - 11:00 B301, B302, B310 8:30 队友甲 队友乙",
+    "5 1月12日 9:00 - 11:00 E302, E303, E304, E306 8:30 队友丙 林小橙",
+    "6 1月13日 9:00 - 11:00 B302, B310, B311, B313, B411 8:30 队友丙 林小橙",
+    "7 1月15日 15:00-16:00 D207, D405, D406 14:30 队友丙 林小橙",
+  ];
+  assert.equal(isMultiSlotScheduleBatch(shotPoints), true, "表格截图即使无 xlsx 附件名也必须识别为多场次排班");
+
+  const truncatedRaw = `\`\`\`json
+{
+  "commitments": [
+    {
+      "action": "1月4日13:30到宿舍等候，14:00-16:00巡考B302/B310/B311/B313",
+      "details": "到达宿舍时间13:30，考试14:00-16:00，搭档队友甲",
+      "speech_act": "schedule",
+      "assignee": "owner",
+      "requester": "",
+      "final_time": "2027-01-04 13:30",
+      "line_idx": 6,
+      "quote": "1月4日 14:00 - 16:00 B302, B310, B311, B313 13:30 队友甲 林小橙",
+      "status_in_batch": "open"
+    },
+    {
+      "action": "1月12日8:30到宿舍等候，9:00-11:00巡考E302/E303/E304/E306",
+      "details": "到达宿舍时间8:30，考试9:00-11:00，搭档队友丙",
+      "speech_act": "schedule",
+      "assignee": "owner",
+      "requester": "",
+      "final_time": "2027-01-12 08:30",
+      "line_idx": 9,
+      "quote": "1月12日 9:00 - 11:00 E302, E303, E304, E306 8:30 队友丙 林小橙",
+      "status_in_batch": "open"
+    },
+    {
+      "action`;
+  const salvaged = parseCommitmentV2Output(truncatedRaw, {
+    from: "手机截图",
+    points: shotPoints,
+    aliases: ["林小橙"],
+    atMs: Date.parse("2026-12-30T00:49:11.000Z"),
+  });
+  assert.equal(salvaged.length, 2, "截断 JSON 应抢救出前 2 条完整班次而非全军覆没");
+  assert.equal(salvaged[0].finalTime, "2027-01-04 13:30");
+  assert.equal(salvaged[1].finalTime, "2027-01-12 08:30");
+});

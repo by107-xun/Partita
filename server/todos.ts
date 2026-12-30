@@ -442,13 +442,22 @@ export function mergeIntoTodo(id: number, more: { note: string; dueAt?: string; 
     const cleanUpgrade = String(more.upgradeWhat ?? "").trim().slice(0, 60);
     const isMiniPlaceholder = isLightweightMiniProgramTodo(cur.what, cur.originNote) && !isLightweightMiniProgramTodo(cleanUpgrade);
     const isDivisionPlaceholder = isUnclaimedDivisionPlaceholderTodo(cur.what) && !isUnclaimedDivisionPlaceholderTodo(cleanUpgrade);
+    const DUTY_UPGRADE_RE = /(?:巡考|监考|值班|考试)/;
+    const isGenericPreScheduleDuty = Boolean(
+      DUTY_UPGRADE_RE.test(cur.what)
+      && !/\b[A-Za-z]\d{3,4}\b/.test(cur.what)
+      && !/\d{1,2}[:：]\d{2}/.test(cur.what)
+      && DUTY_UPGRADE_RE.test(cleanUpgrade)
+      && /\b[A-Za-z]\d{3,4}\b/.test(cleanUpgrade)
+      && /\d{1,2}[:：]\d{2}/.test(cleanUpgrade),
+    );
     const shouldUpgradePlaceholder = Boolean(
       cleanUpgrade
       && cleanUpgrade !== cur.what
-      && (isMiniPlaceholder || isDivisionPlaceholder),
+      && (isMiniPlaceholder || isDivisionPlaceholder || isGenericPreScheduleDuty),
     );
     let nextWhat = shouldUpgradePlaceholder ? cleanUpgrade : cur.what;
-    if (newDue && cur.dueAt) nextWhat = syncTitleTimeForReschedule(nextWhat, cur.dueAt, newDue);
+    if (newDue && cur.dueAt && !isGenericPreScheduleDuty) nextWhat = syncTitleTimeForReschedule(nextWhat, cur.dueAt, newDue);
     if (newDue) {
       db.prepare("update todos set what=?, origin_note=?, due_at=?, discharge=?, reminded_at='', asked_at='' where id=?").run(nextWhat, note, newDue, dischargeAfterDueEdit(cur.discharge, cur.dueAt, newDue), id);
       notifyScheduleChange();

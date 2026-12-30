@@ -237,7 +237,7 @@ export const COMMITMENT_V2_SYSTEM = `你是个人「承诺与待办账本（Comm
      · **严禁尾部确认坍缩**：不要只抽末尾一句「回复收到 / 回复1 / 向某某确认 / 告知某人」而丢掉通知主题与关键约束！action 必须写全「通知主题 + 核心时间窗/红线约束（如切勿提前、勿迟到、午餐自理、大群查看等）+ 后续动作」，并把完整要点写进 details；
      · **严分报备与确认方向**：原文说「确定好/买好/办好后和我说一下 / 向负责人报备」是主人定好后**告知/报备对方**（写「定好……后告知/报备某某」），绝不要误写成语义相反的「向某某确认……」；
      · **多日程长通知按事项拆分**：若同一条正式通知同时包含多个不同日期的独立日程（如某日开会 + 放假购票报备 + 某日返校开会），应分别抽为各自带 final_time 的条目（最多 4 条），不要漏掉独立会议或把整份通知缩成末尾一句报备；
-     · **表格排班/考务/巡考/值班多场次拆分（严禁坍缩成一条）**：当消息附带表格文件或正文包含「与主人相关的排班/日程命中」并列出主人在多个不同日期/时间段的独立场次（如期末周巡考表、监考表、值班表里的 1月4日 14:00、1月6日 9:00、1月10日 9:00 等多场）时，**必须按每一场独立日期/时间分别抽一条**（最多 10 条），每条 final_time 写清该场的**精确日期+开始钟点**（若群通知要求提前30分钟到岗，可在 action/details 写明提前要求或直接写清到岗/开考时刻，绝不拿纯开始日期充当无钟点占位），action 写明具体事项+主人所属岗位/宿舍/分组，details 写清考场/地点与岗位职责，quote 照抄对应表格命中行片段！
+     · **表格排班/考务/巡考/值班多场次拆分（严禁坍缩成一条）**：当消息附带表格文件、**手机表格截图/在线表格（如金山文档、腾讯文档、Sheet1 电子表格）**或正文包含「与主人相关的排班/日程命中」并列出主人在多个不同日期/时间段的独立场次（如期末周巡考表、监考表、值班表里的 1月4日、1月12日、1月13日、1月15日 等多场）时，**必须按每一场写有主人姓名/称呼的独立日期/时间分别抽一条**（跳过不含主人姓名的别人场次，最多 10 条），每条 final_time 写清该场的**精确日期+开始钟点**——若表格单独列有「到达宿舍时间/到岗时间/集合时间」（如到达时间 13:30、考试时间 14:00-16:00），final_time 优先填更早的到达/到岗时刻（如 2027-01-04 13:30），action 写明该到岗时间+具体事项+考场/地点/岗位，details 写清完整考试时段、考场、到岗时间与搭档/职责，quote 照抄对应表格命中行片段！
    - **课程/工作/项目群或私聊发来的协作类小程序卡片**：当消息包含协作/教学/表单/投票/接龙类小程序（如金山文档、腾讯文档、腾讯收集表、问卷星、群投票、接龙管家、抽签帮手、群抽签、学习通、雨课堂、报名工具），且卡片标题/文件名或前后聊天表明涉及作业、分组、报名、填表、统计、投票、抽签或汇报，但正文细节藏在小程序里时 → 抽一条简洁的核查待办（如「查看某群的金山文档小程序：分组情况」），speech_act="directive"，assignee 群聊填 "all"、私聊填 "owner"（营销/咖啡/外卖/电商/抽奖/游戏/资讯类小程序一律判 chatter）；
    - **小程序分工/抽签/报名结果截图**：若截图或页面出现「已抽中」「中签」「已认领」「您已完成分工」等结果，其中「已完成分工/已抽中」只代表分组抽签完成，**标有「已抽中/中签/已认领」的那一项具体任务（例如 Part3（已抽中））仍是主人接下来必须完成的未完成待办**，请结合【前文背景】里的课程名/群名与作业主题抽为具体 commissive/directive（status_in_batch="open"），绝不要因为页面底部写着「您已完成分工」就误判成已完成或输出空数组；
    - 结合【前文背景】解指代：如果前文正在约饭/约开黑/商量任务或排练（哪怕前文是前两天发过排练分工/邀约），本次新消息虽只有短短一句敲定时间、确认同意或 @主人报点（如「周四去」「7:30」「今天下午吗 / 15:30？」「都行」「@主人 7:00」「ok」），应结合前文主题抽成具体 schedule（如「15:30参加《某曲》合唱排练」「今晚7:00和某某打无畏契约」）；
@@ -324,6 +324,54 @@ function normalizeFlat(s: string): string {
   return String(s || "").replace(/[\s，。！？、,.!?：:「」""''()（）]/g, "").toLowerCase();
 }
 
+function salvageTruncatedCommitments(cleaned: string): Record<string, unknown> | null {
+  const keyIdx = cleaned.indexOf('"commitments"');
+  if (keyIdx < 0) return null;
+  const arrStart = cleaned.indexOf("[", keyIdx);
+  if (arrStart < 0) return null;
+
+  const items: unknown[] = [];
+  let inStr = false;
+  let escaped = false;
+  let depth = 0;
+  let objStart = -1;
+
+  for (let i = arrStart + 1; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+    if (inStr) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === "}") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && objStart >= 0) {
+          try {
+            items.push(JSON.parse(cleaned.slice(objStart, i + 1)));
+          } catch {  }
+          objStart = -1;
+        }
+      }
+    } else if (ch === "]" && depth === 0) {
+      break;
+    }
+  }
+  return items.length ? { commitments: items } : null;
+}
+
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const cleaned = String(raw || "")
     .trim()
@@ -338,11 +386,9 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
     if (start >= 0 && end > start) {
       try {
         return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
-      } catch {
-        return null;
-      }
+      } catch {  }
     }
-    return null;
+    return salvageTruncatedCommitments(cleaned);
   }
 }
 
@@ -721,15 +767,21 @@ export function deadpanBanterContinuationTodo(
 }
 
 const MULTI_SLOT_DATE_TOKEN_RE = /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{4}-\d{2}-\d{2})/g;
+const SCHEDULE_TABLE_CUE_RE = /(?:Sheet\d|kdocs\.cn|docs\.qq\.com|安排表|排班表|值班表|巡考表|监考表|考试安排|日程表|考场|到达宿舍|到岗时间|集合时间)/i;
+const ROW_CLOCK_RE = /\d{1,2}[:：]\d{2}/;
 
 export function isMultiSlotScheduleBatch(points: readonly string[]): boolean {
   const joined = points.join("\n");
   if (joined.includes("与主人相关的排班/日程命中")) return true;
-  if (/发来文件[：:][^\r\n]*\.(?:xlsx|xls|csv)/i.test(joined)) {
-    const dates = new Set((joined.match(MULTI_SLOT_DATE_TOKEN_RE) ?? []).map((s) => s.replace(/\s+/g, "")));
-    if (dates.size >= 3) return true;
-  }
-  return false;
+  const dates = new Set((joined.match(MULTI_SLOT_DATE_TOKEN_RE) ?? []).map((s) => s.replace(/\s+/g, "")));
+  if (dates.size < 3) return false;
+  if (/发来文件[：:][^\r\n]*\.(?:xlsx|xls|csv)/i.test(joined)) return true;
+  if (SCHEDULE_TABLE_CUE_RE.test(joined)) return true;
+  const datedTimedRows = points.filter((p) => {
+    MULTI_SLOT_DATE_TOKEN_RE.lastIndex = 0;
+    return MULTI_SLOT_DATE_TOKEN_RE.test(p) && ROW_CLOCK_RE.test(p);
+  });
+  return datedTimedRows.length >= 3;
 }
 
 export function actionAlreadyHasFinalTime(action: string, finalTime: string): boolean {
@@ -966,7 +1018,7 @@ export async function extractCommitmentsV2(
 ): Promise<{ items: ExtractedCommitment[]; raw: string; latencyMs: number }> {
   const t0 = Date.now();
   const user = buildCommitmentV2UserPrompt(input);
-  const maxTokens = isMultiSlotScheduleBatch(input.points) ? 1600 : 520;
+  const maxTokens = isMultiSlotScheduleBatch(input.points) ? 2200 : 520;
   let raw = "";
   if (judge) {
     raw = await judge({ system: COMMITMENT_V2_SYSTEM, user, maxTokens, temperature: 0.15, json: true });
