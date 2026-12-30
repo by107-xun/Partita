@@ -6,7 +6,7 @@
 
 **本地优先（Local-First）的桌面伴侣与个人助手系统**
 
-**简体中文** | [English](./README_EN.md)
+**简体中文** | [English](./README_EN.md) | [手机 / 手表伴侣仓 (Partita-Mobile)](https://github.com/by107-xun/Partita-Mobile)
 
 Windows 透明桌宠 · 事件与 ACT-R 注意力引擎 · 本地隔离 SQLite 记忆 · 手机 / 手表 / 副屏协同 · `partita-context` 只读 MCP
 
@@ -102,8 +102,8 @@ Partita 运行在你的本机电脑上，由 Tauri 2 透明桌面窗口、Vue 3 
 | 设备端 | 主要能力 | 通信方式 |
 | --- | --- | --- |
 | **Windows 桌面端（Tauri 2）** | 透明桌宠、6 分区 Web 控制台、本地服务、离线语音与文件索引 | 本机回环 `127.0.0.1:18765` + Nonce 防重放 |
-| **Android 手机端** | 实景 AR 合影、离线随身录音、快递/短信/通知同步、跨端续改、定位与健康 | LAN `AES-256-GCM` 直连 / `wss://` 证书固定中转 |
-| **Wear OS 手表端** | 抬腕语音、轻提醒、心率 / HRV / 睡眠体征与气压楼层辅助判定 | 随手机或独立令牌接入 |
+| **Android 手机端**（[Partita-Mobile](https://github.com/by107-xun/Partita-Mobile)） | 实景 AR 合影、离线随身录音、快递/短信/通知同步、跨端续改、定位与健康 | LAN `AES-256-GCM` 直连 / `wss://` 证书固定中转 |
+| **Wear OS 手表端**（[Partita-Mobile](https://github.com/by107-xun/Partita-Mobile)） | 抬腕语音、轻提醒、心率 / HRV / 睡眠体征与气压楼层辅助判定 | 随手机或独立令牌接入 |
 | **OLED 桌面副屏（平板 / 闲置屏）** | 纯黑低功耗时钟、日程待办、全屏静默时接管提醒展示 | 局域网授权推送 |
 
 ---

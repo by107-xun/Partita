@@ -6,7 +6,7 @@
 
 **A Local-First Cognitive Desktop Companion & Personal Assistant**
 
-[简体中文](./README.md) | **English**
+[简体中文](./README.md) | **English** | [Mobile & Watch Companion (Partita-Mobile)](https://github.com/by107-xun/Partita-Mobile)
 
 Windows Transparent Pet · Event & ACT-R Attention Engine · Isolated Local SQLite Memory · Phone / Watch / Desk Screen Sync · Read-Only `partita-context` MCP
 
@@ -102,8 +102,8 @@ The runtime splits into three tiers: multimodal and read-only ingest on the left
 | Device | Capabilities | Transport & Security |
 | --- | --- | --- |
 | **Windows Desktop Hub (Tauri 2)** | Transparent pet, 6-section console, cognitive runtime, offline ASR & file index | Loopback `127.0.0.1:18765` + Nonce anti-replay |
-| **Android Phone Client** | AR photo companion, offline audio recorder, parcel/SMS/notif sync, cross-device edit relay, location & health | LAN `AES-256-GCM` / `wss://` pinned relay |
-| **Wear OS Watch Client** | Wrist voice trigger, light nudges, HR / HRV / sleep metrics & barometric floor cues | Paired via phone or standalone token |
+| **Android Phone Client** ([Partita-Mobile](https://github.com/by107-xun/Partita-Mobile)) | AR photo companion, offline audio recorder, parcel/SMS/notif sync, cross-device edit relay, location & health | LAN `AES-256-GCM` / `wss://` pinned relay |
+| **Wear OS Watch Client** ([Partita-Mobile](https://github.com/by107-xun/Partita-Mobile)) | Wrist voice trigger, light nudges, HR / HRV / sleep metrics & barometric floor cues | Paired via phone or standalone token |
 | **OLED Desk Screen (Tablet)** | Pure-black low-power clock, schedule & todo board, fullscreen silent handoff | Authorized LAN push |
 
 ---
