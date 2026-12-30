@@ -15,7 +15,7 @@ import { appAtDayKey, appHm, appMdHm } from "../timezone";
 import { DEFAULT_HOUR, groundedDueAt, clockOnTodoDay, clockWithoutDay, quoteDayOnly, relativeDurationAt, resolveDay, splitWhen, dueFromBareClock, dueFromQuote, findTimeSpan } from "../judge/todoJudge";
 import { hasExplicitClockTime } from "../context/groundingPacket";
 import { sameChatAs } from "../todoMerge";
-import { fromNote, resolveAuthoritativeLineSource, richFromNote } from "../todoSame";
+import { distinctAttributedRequesterConflict, distinctTimeWindowConflict, fromNote, resolveAuthoritativeLineSource, richFromNote } from "../todoSame";
 import { sharesWords } from "../judge/listenJudge";
 import { sharesCrossChatTopic } from "./crossChatContext";
 import { chatEvidence } from "../observed/store";
@@ -1030,13 +1030,19 @@ export function parseFollowups(
     if (state === "time") {
       const when = String(o.when ?? "").trim();
       if (!when || !sq(quote).includes(sq(when))) continue;
-      // 严禁把「巡考」排班表时间误覆盖到「监考」待办上（或反向）
-      const itemIsProctorOnly = /监考/.test(item.what) && !/巡考/.test(item.what);
-      const itemIsPatrolOnly = /巡考/.test(item.what) && !/监考/.test(item.what);
-      const batchHeaderBlob = `${points.slice(0, 6).join(" ")} ${quote}`;
-      const batchIsPatrolOnly = /巡考/.test(batchHeaderBlob) && !/监考/.test(batchHeaderBlob);
-      const batchIsProctorOnly = /监考/.test(batchHeaderBlob) && !/巡考/.test(batchHeaderBlob);
-      if ((itemIsProctorOnly && batchIsPatrolOnly) || (itemIsPatrolOnly && batchIsProctorOnly)) continue;
+      // 四维一致性防误覆盖：提出人/安排方不同或同日明确互不重叠时段（且无明确改期词）→ 属于独立事项或冲突，绝不静默改写旧待办时间
+      const freshProbe = {
+        what: String(o.what ?? quote),
+        quote: `${points.slice(0, 4).join(" ")} ${quote}`,
+        from,
+        ...(item.dueAt ? { dueAt: item.dueAt } : {}),
+      };
+      const candProbe = {
+        what: item.what,
+        quote: item.quote,
+        ...(item.dueAt ? { dueAt: item.dueAt, dayOnly: !!item.dayOnlyDue } : {}),
+      };
+      if (distinctAttributedRequesterConflict(freshProbe, candProbe) || distinctTimeWindowConflict(freshProbe, candProbe)) continue;
       if (forbiddenPeerDivisionMutation({
         oldWhat: item.what,
         quote,

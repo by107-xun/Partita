@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { JudgeChat } from "./judge/JudgeChat";
-import { SAME_TODO_SYSTEM, distinctCourseActivityConflict, distinctCourseNameConflict, distinctDivisionSlotConflict, distinctDutyRoleConflict, distinctMilestoneObligationConflict, distinctScheduledShiftConflict, findSameTodo, fromNote, listSame, parseSame, pickSame, planPicks, sameTodoUser, topSimilar, type PoolRef, type TodoForSame } from "./todoSame";
+import { SAME_TODO_SYSTEM, distinctAttributedRequesterConflict, distinctCourseActivityConflict, distinctCourseNameConflict, distinctDivisionSlotConflict, distinctMilestoneObligationConflict, distinctTimeWindowConflict, findSameTodo, fromNote, listSame, parseSame, pickSame, planPicks, sameTodoUser, topSimilar, type PoolRef, type TodoForSame } from "./todoSame";
 
 function fakeJudge(same: (fresh: string, cand: string) => boolean, calls: string[] = []): JudgeChat {
   return async ({ user }) => {
@@ -498,36 +498,48 @@ test("🛡 期末周相近事项防误合并铁律：不同课程、现场汇报
   const oldPart5: TodoForSame = { what: "星图技术评估 PPT 第 5 部分制作" };
   assert.equal(distinctDivisionSlotConflict(lotterySwap, oldPart5), false, "明确抽签改派允许合并升级");
 
-  // 4) 排班多日班次（1/12 巡考 vs 1/4 巡考）及不同岗位（1/13 上午巡考 vs 1/13 下午监考）硬拦截，但同日 1/4 巡考允许合并细化时间
-  const patrolJan4Old: TodoForSame = {
-    what: "1月4日参加期末周助理巡考（26级组，考前30分钟到宿管处等候）",
+  // 4) 四维一致性通用护栏：提出人/安排方不同、日期不同、或同日明确互不重叠时段（无改期词）一律硬拦截；同日补全空白时段或明确改期允许合并
+  const dutyJan4Placeholder: TodoForSame = {
+    what: "1月4日参加期末周学生助理执勤（26级组，考前30分钟到宿管处等候）",
     dueAt: "2027-01-04T00:30:00.000Z",
     from: "微信群「26级学生骨干群」",
   };
-  const patrolJan4New: TodoForSame = {
-    what: "1月4日13:30到宿舍等候，14:00-16:00巡考B302/B310/B311/B313",
+  const dutyJan4Concrete: TodoForSame = {
+    what: "1月4日13:30到宿舍等候，14:00-16:00执勤B302/B310/B311/B313",
+    quote: "1月4日 14:00 - 16:00 B302, B310, B311, B313 13:30 队友甲 林小橙",
     dueAt: "2027-01-04T05:30:00.000Z",
     from: "手机截图",
   };
-  const patrolJan12New: TodoForSame = {
+  const dutyJan12Concrete: TodoForSame = {
     what: "1月12日8:30到宿舍等候，9:00-11:00巡考E302/E303/E304/E306",
+    quote: "1月12日 9:00 - 11:00 E302, E303, E304, E306 8:30 队友乙 林小橙",
     dueAt: "2027-01-12T00:30:00.000Z",
     from: "手机截图",
   };
-  const proctorJan13: TodoForSame = {
-    what: "1月13日下午14-16点去B311帮忙监考（张老师安排）",
+  const teacherAfternoonTask: TodoForSame = {
+    what: "1月13日下午14-16点去B311帮忙值守（张老师安排）",
     dueAt: "2027-01-13T06:00:00.000Z",
     from: "微信·张老师",
   };
-  const patrolJan13New: TodoForSame = {
-    what: "1月13日8:30到宿舍等候，9:00-11:00巡考B302/B310/B311/B313/B411",
+  const rosterMorningTask: TodoForSame = {
+    what: "1月13日8:30到宿舍等候，9:00-11:00巡考B302/B310/B311/B313",
+    quote: "1月13日 9:00 - 11:00 B302, B310, B311, B313 8:30 队友乙 林小橙",
     dueAt: "2027-01-13T00:30:00.000Z",
     from: "手机截图",
   };
-  assert.equal(distinctScheduledShiftConflict(patrolJan12New, patrolJan4Old), true, "不同日期的巡考班次不得并进旧巡考");
-  assert.equal(distinctScheduledShiftConflict(patrolJan4New, patrolJan4Old), false, "同日 1/4 巡考允许合并细化钟点");
-  assert.equal(distinctDutyRoleConflict(patrolJan13New, proctorJan13), true, "同日巡考与监考属于不同考务岗位不得合并");
-  assert.equal(await listSame(patrolJan12New, [patrolJan4Old], alwaysSameJudge, mockTT), -1);
-  assert.equal(await listSame(patrolJan13New, [patrolJan4Old, proctorJan13], alwaysSameJudge, mockTT), -1);
-  assert.equal(await listSame(patrolJan4New, [patrolJan4Old], alwaysSameJudge, mockTT), 0, "同日 1/4 巡考可命中旧条目升级时间");
+  const sameDayReschedule: TodoForSame = {
+    what: "1月13日上午9:00-11:00去B311帮忙值守（张老师安排）",
+    quote: "张老师：原定14-16点改到上午9:00-11:00",
+    dueAt: "2027-01-13T01:00:00.000Z",
+    from: "微信·张老师",
+  };
+  assert.equal(distinctTimeWindowConflict(dutyJan12Concrete, dutyJan4Placeholder), true, "不同日期的排班场次不得并进旧场次");
+  assert.equal(distinctTimeWindowConflict(dutyJan4Concrete, dutyJan4Placeholder), false, "同日旧条目原本无具体时段，允许补全细化时间");
+  assert.equal(distinctAttributedRequesterConflict(rosterMorningTask, teacherAfternoonTask), true, "提出人/安排方不同（张老师安排 vs 他人名单截图）不得静默合并");
+  assert.equal(distinctTimeWindowConflict(rosterMorningTask, teacherAfternoonTask), true, "同日明确互不重叠时段（9:00-11:00 vs 下午14-16点）且无改期词不得静默合并");
+  assert.equal(distinctAttributedRequesterConflict(sameDayReschedule, teacherAfternoonTask), false, "同一提出人允许合并");
+  assert.equal(distinctTimeWindowConflict(sameDayReschedule, teacherAfternoonTask), false, "有明确改期词允许合并更新时间");
+  assert.equal(await listSame(dutyJan12Concrete, [dutyJan4Placeholder], alwaysSameJudge, mockTT), -1);
+  assert.equal(await listSame(rosterMorningTask, [dutyJan4Placeholder, teacherAfternoonTask], alwaysSameJudge, mockTT), -1);
+  assert.equal(await listSame(dutyJan4Concrete, [dutyJan4Placeholder], alwaysSameJudge, mockTT), 0, "同日补全空白时段可命中旧条目升级");
 });

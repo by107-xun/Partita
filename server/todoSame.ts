@@ -49,12 +49,10 @@ const line = (t: TodoForSame) => [
 
 export const SAME_TODO_SYSTEM = `你在帮一个人整理待办：判断【新来的】这条，是不是跟他已经挂着的某一条是同一件事。
 原话里的「明天」「那天」「下周三」按那句话【说的时候】算。
-只用一个标准：他把其中一条做完了，另一条是不是也就跟着完了、不用再做？是 → 同一件事；还得另外再做一趟 → 不是。
-所以：换了说法、后来补了时间地点、别人又提醒了一次、一场活动拆成「几点」一条「在哪」一条 → 是同一件事。
-课堂/群聊里先记下的某门课作业或项目，后来教务/学习平台（如学习通/雨课堂等）又发了同一门课的作业通知 → 是同一件事。
-群聊里先记下的「查看/打开/填写某群里的小程序/文档/问卷」占位待办，后来通过截图或看屏读出该小程序里的具体任务与截止时间 → 是同一件事（合并升级，不要另建一条）。
-同一会话短时间内（几分钟到半小时内）先泛说一件事、紧接着把同一件事具体细化到地点或具体分工（如先说「一起打扫卫生」，紧接着说「去某处擦剩下的玻璃」；先说「聊聊方案」，接着说「看第二页预算」）→ 是同一件事。
-两个人各托他办一件同类的事（哪怕都是同一天办同类物件，如甲托办甲的报销单/快递/签字，乙另托送乙桌上的报销单/快递/签字，只要托办人或物件来源不同就得办两份）、同一个人交代的两件不同的事、不同课程的作业/汇报/PPT（如「公共政策实务」vs「技术评估方法」、「行业法规实务」vs「技术评估方法」）、同一门课的不同交付/里程碑（如课堂现场汇报/上台 vs 另一截止日的文字版报告/小论文提交；或同课不同分工部分如第1-3部分 vs 第7-9部分）、同一门课的不同场次或不同性质活动（如签到/考勤/点名/投票/抢答 vs 作业/项目/汇报/考试，或平时作业 vs 考试）、排班表/巡考表/考试安排里不同日期或不同场次的班次（如 1月4日 14:00 场次 vs 1月6日 9:00 场次）、不同考务岗位（如「巡考」vs「帮忙监考」）、去同一个地方办不同的事、同一个活动里要另外做的准备（带东西、交材料、填表、交钱）跟到场本身 → 不是。拿不准就答 0。只输出 JSON：{"same": 编号}，没有同一件事就是 {"same": 0}。`;
+核心采用「四维一致性核对」——逐项比对【①提出人/安排方、②日期与具体时段、③地点/对象、④工作内容/行动性质】：
+- 四维均一致，或旧条目原本某维度留白（如还没定具体几点/房间/细则）而新消息在补全该维度，或新消息明确说了「改期/改到/换到/调整到/改为负责」→ 同一件事（换了说法、补了时间地点、别人又提醒了一次、一场活动拆成「几点」一条「在哪」一条 → 是同一件事；课程作业后收到学习平台同课通知、占位小程序/待认领分工后补出具体内容、同会话短时续聊细化，也属同一件事）；
+- 只要任意已明确的维度存在实质不同——提出人/托办方不同（哪怕同一天办同类物件，只要托办人或安排方不同就得办两份）、日期或具体时段不重叠且未说改期（如排班表不同日期场次，或同日明确上午场 vs 下午场）、地点/课程不同、工作内容/交付里程碑不同（如现场汇报 vs 另一截止日文字报告、签到考勤 vs 大作业、同课不同分工部分），或同一个活动里要另外做的准备（带东西、交材料、填表、交钱）跟到场本身 → 不是（即使共享了某个日期或房间号，也属于独立事项或需主人另行确认的潜在冲突，绝不静默合并）。
+拿不准就答 0。只输出 JSON：{"same": 编号}，没有同一件事就是 {"same": 0}。`;
 
 export const SAME_CHAT_SYSTEM = `同一段微信聊天被读了两遍（一遍是手机截图，一遍是聊天记录本身），各抽出了一条待办。判断这两条是不是在说【同一项事情】（同一个申请 / 同一份材料 / 同一个活动 / 同一件差事）。
 一条写「去问谁」「先准备什么」、一条写「几号前办完」，只要是同一项事情 → 是。说的是两项不同的事情（一个报名、一个交作业）→ 不是。
@@ -397,22 +395,116 @@ export function distinctMilestoneObligationConflict(fresh: TodoForSame, cand: To
 }
 
 const SCHEDULED_DUTY_OR_SHIFT_RE = /(?:巡考|监考|值(?:早|中|晚|夜)?班|坐班|排班|考试|测验|汇报|答辩|面试|开会|组会|例会|上课|演出|航班|高铁|火车|就诊|复诊|体检)/;
+const ATTRIBUTED_REQUESTER_RE = /[（(]([\u4e00-\u9fff]{2,4})(?:安排|托办|交代|委托|组织|邀约|约|叫|让)[）)]|(?:帮|替)([\u4e00-\u9fff]{2,4})(?:去|到|把|做|拿|取|送|签|办|盯|代|监考|巡考|值班)/g;
+const GENERIC_REQUESTER_NOISE_RE = /^(?:导员|辅导员|老师|同学|朋友|同事|大家|所有人|我们|自己|本人|组长|班长|学委|老板|群主|管理员|助理|学生助理)$/;
+const EXPLICIT_TIME_RANGE_RE = /(?:(上午|早上|清晨|中午|下午|午后|傍晚|晚上|晚间)\s*)?(\d{1,2})(?:[:：](\d{2})|点(?:(半)|(\d{1,2})分?)?)?\s*[-–~～至到]\s*(\d{1,2})(?:[:：](\d{2})|点(?:(半)|(\d{1,2})分?)?)/g;
+const EXPLICIT_PERIOD_RE = /(早上|清晨|明早|今早|上午|早间|下午|午后|晚上|晚间|今晚|明晚)/;
 
-export function distinctDutyRoleConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
-  const a = String(fresh.what ?? "");
-  const b = String(cand.what ?? "");
-  const aPatrol = /巡考/.test(a) && !/监考/.test(a);
-  const bPatrol = /巡考/.test(b) && !/监考/.test(b);
-  const aProctor = /监考/.test(a) && !/巡考/.test(a);
-  const bProctor = /监考/.test(b) && !/巡考/.test(b);
-  return (aPatrol && bProctor) || (aProctor && bPatrol);
+function extractAttributedRequesters(t: TodoForSame): string[] {
+  const out = new Set<string>();
+  const text = `${t.what ?? ""} ${t.quote ?? ""}`;
+  ATTRIBUTED_REQUESTER_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ATTRIBUTED_REQUESTER_RE.exec(text)) !== null) {
+    const name = (m[1] || m[2] || "").trim();
+    if (name.length >= 2 && !GENERIC_REQUESTER_NOISE_RE.test(name) && !NON_PERSON_SPEAKER_LABEL.test(name)) {
+      out.add(name);
+    }
+  }
+  return [...out];
 }
 
-export function distinctScheduledShiftConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
-  if (!distinctScheduledSessionConflict(fresh, cand)) return false;
-  if (RESCHEDULE_PHRASE_RE.test(cand.quote ?? "") || RESCHEDULE_PHRASE_RE.test(cand.what ?? "")) return false;
-  if (/按第二天算的/.test(`${fresh.quote ?? ""} ${cand.quote ?? ""}`)) return false;
-  return SCHEDULED_DUTY_OR_SHIFT_RE.test(fresh.what ?? "") && SCHEDULED_DUTY_OR_SHIFT_RE.test(cand.what ?? "");
+function parseExplicitTimeWindowMin(text: string): { start: number; end: number } | null {
+  const s = String(text || "");
+  EXPLICIT_TIME_RANGE_RE.lastIndex = 0;
+  const m = EXPLICIT_TIME_RANGE_RE.exec(s);
+  if (m) {
+    const period = m[1] || "";
+    let h1 = Number(m[2]);
+    const m1 = m[3] ? Number(m[3]) : m[4] ? 30 : m[5] ? Number(m[5]) : 0;
+    let h2 = Number(m[6]);
+    const m2 = m[7] ? Number(m[7]) : m[8] ? 30 : m[9] ? Number(m[9]) : 0;
+    if (Number.isFinite(h1) && Number.isFinite(h2) && h1 <= 24 && h2 <= 24 && m1 < 60 && m2 < 60) {
+      if (/(?:下午|午后|傍晚|晚上|晚间)/.test(period)) {
+        if (h1 >= 1 && h1 <= 11) h1 += 12;
+        if (h2 >= 1 && h2 <= 11) h2 += 12;
+      }
+      if (h2 * 60 + m2 > h1 * 60 + m1) {
+        return { start: h1 * 60 + m1, end: h2 * 60 + m2 };
+      }
+    }
+  }
+  const p = EXPLICIT_PERIOD_RE.exec(s)?.[1];
+  if (!p) return null;
+  if (/早上|清晨|明早|今早|上午|早间/.test(p)) return { start: 7 * 60, end: 12 * 60 };
+  if (/下午|午后/.test(p)) return { start: 13 * 60, end: 18 * 60 };
+  if (/晚上|晚间|今晚|明晚/.test(p)) return { start: 18 * 60 + 30, end: 23 * 60 };
+  return null;
+}
+
+/**
+ * 四维一致性 · 维度 1（提出人/安排方冲突）：
+ * 一方明确标注了具体提出人/安排人（如「（张三安排）」「帮李四…」），而另一方来自其他渠道/他人名单且全文未提及该提出人 → 非同一件事。
+ */
+export function distinctAttributedRequesterConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
+  if (fresh.sameChat || cand.sameChat) return false;
+  const checkSide = (ownerSide: TodoForSame, otherSide: TodoForSame): boolean => {
+    const reqs = extractAttributedRequesters(ownerSide);
+    if (!reqs.length) return false;
+    const otherBlob = `${otherSide.what ?? ""} ${otherSide.from ?? ""} ${otherSide.quote ?? ""}`;
+    if (reqs.some((r) => otherBlob.includes(r))) return false;
+    // 另一方也须有明确来源或他人姓名/独立表单语境（避免把无上下文的口语提醒误拦）
+    const otherHasConcreteSource = Boolean(
+      otherSide.from?.trim()
+      || extractAttributedRequesters(otherSide).length > 0
+      || /(?:表|名单|搭档|群|Sheet\d)/i.test(otherBlob),
+    );
+    return otherHasConcreteSource;
+  };
+  return checkSide(cand, fresh) || checkSide(fresh, cand);
+}
+
+const EXPLICIT_CALENDAR_DATE_RE = /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{4}-\d{2}-\d{2}|(?<!\d)\d{1,2}\.\d{1,2}(?!\d))/;
+const DEADLINE_BEFORE_DATE_RE = /(?:\d{1,2}\s*月\s*\d{1,2}\s*[日号]|\d{4}-\d{2}-\d{2})\s*(?:之?前|以前|截止|截至)/;
+
+function hasExplicitEventDate(t: TodoForSame): boolean {
+  const s = `${t.what ?? ""} ${t.quote ?? ""}`;
+  return EXPLICIT_CALENDAR_DATE_RE.test(s) && !DEADLINE_BEFORE_DATE_RE.test(s);
+}
+
+/**
+ * 四维一致性 · 维度 2（日期与具体时段冲突）：
+ * 1) 双方均有明确非截止型日历日期（或均为定点排班/日程）且落在不同日历日（无明确改期词）；
+ * 2) 双方落在同一天但各自原文均写了互不重叠的具体时段/半天（如 9:00-11:00 vs 下午14-16点，间隔 ≥ 60 分钟且无明确改期词）；
+ * 若其中一方原本无具体时段（仅留白/粗估待补全），则不拦截，允许正常细化时间。
+ */
+export function distinctTimeWindowConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
+  const combined = `${fresh.what ?? ""} ${fresh.quote ?? ""} ${cand.what ?? ""} ${cand.quote ?? ""}`;
+  if (RESCHEDULE_PHRASE_RE.test(combined)) return false;
+  if (/按第二天算的/.test(combined)) return false;
+
+  if (distinctScheduledSessionConflict(fresh, cand)) {
+    const bothDatedEvents = hasExplicitEventDate(fresh) && hasExplicitEventDate(cand);
+    const bothScheduledDuties = SCHEDULED_DUTY_OR_SHIFT_RE.test(fresh.what ?? "") && SCHEDULED_DUTY_OR_SHIFT_RE.test(cand.what ?? "");
+    if (bothDatedEvents || bothScheduledDuties) {
+      return true;
+    }
+  }
+
+  if (fresh.dueAt && cand.dueAt && !fresh.dayOnly && !cand.dayOnly) {
+    const ta = Date.parse(fresh.dueAt);
+    const tb = Date.parse(cand.dueAt);
+    if (Number.isFinite(ta) && Number.isFinite(tb) && appDayKey(ta) === appDayKey(tb)) {
+      const wa = parseExplicitTimeWindowMin(`${fresh.what ?? ""} ${fresh.quote ?? ""}`);
+      const wb = parseExplicitTimeWindowMin(`${cand.what ?? ""} ${cand.quote ?? ""}`);
+      if (wa && wb) {
+        const disjointGapMin = Math.max(wa.start - wb.end, wb.start - wa.end);
+        if (disjointGapMin >= 60) return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 export function hardMergeConflict(
@@ -422,12 +514,12 @@ export function hardMergeConflict(
 ): boolean {
   return (
     distinctDmRequesterConflict(fresh, cand)
+    || distinctAttributedRequesterConflict(fresh, cand)
     || distinctCourseActivityConflict(fresh, cand)
     || distinctCourseNameConflict(fresh, cand, entries)
     || distinctDivisionSlotConflict(fresh, cand)
     || distinctMilestoneObligationConflict(fresh, cand)
-    || distinctDutyRoleConflict(fresh, cand)
-    || distinctScheduledShiftConflict(fresh, cand)
+    || distinctTimeWindowConflict(fresh, cand)
   );
 }
 
