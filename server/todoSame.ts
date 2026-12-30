@@ -507,14 +507,21 @@ export function distinctTimeWindowConflict(fresh: TodoForSame, cand: TodoForSame
   return false;
 }
 
+/**
+ * 四维一致性 · 维度 1（提出人/安排方统一守卫）：
+ * 收口「私聊托办人不同（微信·甲 vs 乙）」与「显式归属安排方不同（张三安排 / 帮李四 vs 其他来源）」两个场景。
+ */
+export function distinctRequesterConflict(fresh: TodoForSame, cand: TodoForSame): boolean {
+  return distinctDmRequesterConflict(fresh, cand) || distinctAttributedRequesterConflict(fresh, cand);
+}
+
 export function hardMergeConflict(
   fresh: TodoForSame,
   cand: TodoForSame,
   entries?: readonly TimetableEntry[],
 ): boolean {
   return (
-    distinctDmRequesterConflict(fresh, cand)
-    || distinctAttributedRequesterConflict(fresh, cand)
+    distinctRequesterConflict(fresh, cand)
     || distinctCourseActivityConflict(fresh, cand)
     || distinctCourseNameConflict(fresh, cand, entries)
     || distinctDivisionSlotConflict(fresh, cand)
@@ -561,7 +568,9 @@ export async function planPicks<P extends ChatPick>(
       const j = hit.ref.i;
       const cur = kept[j];
       const freshDue = p.dueAt && !p.clock ? { dueAt: p.dueAt, dayOnly: !!p.dayOnly } : {};
-      if (distinctScheduledSessionConflict({ what: p.what, quote: p.quote, ...freshDue }, { what: cur.what, quote: cur.quote, dueAt: cur.dueAt, dayOnly: cur.dayOnly })) {
+      const freshPickObj: TodoForSame = { what: p.what, quote: p.quote, ...(from ? { from } : {}), ...freshDue };
+      const curPickObj: TodoForSame = { what: cur.what, quote: cur.quote, ...(from ? { from } : {}), dueAt: cur.dueAt, dayOnly: cur.dayOnly };
+      if (hardMergeConflict(freshPickObj, curPickObj) || distinctScheduledSessionConflict(freshPickObj, curPickObj)) {
         all.push({ what: p.what, quote: p.quote, ...(from ? { from } : {}), ...(p.atMs ? { said: appMdHm(p.atMs) } : {}), ...freshDue, ref: { kind: "pick", i: kept.length } });
         kept.push(p);
         continue;

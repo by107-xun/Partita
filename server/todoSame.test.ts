@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { JudgeChat } from "./judge/JudgeChat";
-import { SAME_TODO_SYSTEM, distinctAttributedRequesterConflict, distinctCourseActivityConflict, distinctCourseNameConflict, distinctDivisionSlotConflict, distinctMilestoneObligationConflict, distinctTimeWindowConflict, findSameTodo, fromNote, listSame, parseSame, pickSame, planPicks, sameTodoUser, topSimilar, type PoolRef, type TodoForSame } from "./todoSame";
+import { SAME_TODO_SYSTEM, distinctAttributedRequesterConflict, distinctCourseActivityConflict, distinctCourseNameConflict, distinctDivisionSlotConflict, distinctMilestoneObligationConflict, distinctRequesterConflict, distinctTimeWindowConflict, findSameTodo, fromNote, listSame, parseSame, pickSame, planPicks, sameTodoUser, topSimilar, type PoolRef, type TodoForSame } from "./todoSame";
 
 function fakeJudge(same: (fresh: string, cand: string) => boolean, calls: string[] = []): JudgeChat {
   return async ({ user }) => {
@@ -536,6 +536,7 @@ test("🛡 期末周相近事项防误合并铁律：不同课程、现场汇报
   assert.equal(distinctTimeWindowConflict(dutyJan12Concrete, dutyJan4Placeholder), true, "不同日期的排班场次不得并进旧场次");
   assert.equal(distinctTimeWindowConflict(dutyJan4Concrete, dutyJan4Placeholder), false, "同日旧条目原本无具体时段，允许补全细化时间");
   assert.equal(distinctAttributedRequesterConflict(rosterMorningTask, teacherAfternoonTask), true, "提出人/安排方不同（张老师安排 vs 他人名单截图）不得静默合并");
+  assert.equal(distinctRequesterConflict(rosterMorningTask, teacherAfternoonTask), true, "统一提出人守卫同样拦截不同安排方");
   assert.equal(distinctTimeWindowConflict(rosterMorningTask, teacherAfternoonTask), true, "同日明确互不重叠时段（9:00-11:00 vs 下午14-16点）且无改期词不得静默合并");
   assert.equal(distinctAttributedRequesterConflict(sameDayReschedule, teacherAfternoonTask), false, "同一提出人允许合并");
   assert.equal(distinctTimeWindowConflict(sameDayReschedule, teacherAfternoonTask), false, "有明确改期词允许合并更新时间");

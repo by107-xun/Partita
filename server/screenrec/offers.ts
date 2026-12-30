@@ -9,7 +9,7 @@ import { dataPath } from "../paths";
 import { noteDecision } from "../ownerDecisions";
 import { addTodo, closeTodo } from "../todos";
 import { isLightweightMiniProgramTodo } from "../todoLogic";
-import { distinctDmRequesterConflict, fromNote } from "../todoSame";
+import { fromNote, hardMergeConflict } from "../todoSame";
 import { ownDoneAcrossChatsSince, ownDoneSince, pastRecapSince, sentAndAckedSince } from "../goals/ownDone";
 import { settleTodoOfferHelp } from "../goals/eventOffers";
 import { chatLabelFromSource, isChatSource, parseChatSource } from "../channels/protocol";
@@ -263,10 +263,20 @@ export function addChatTodoOffer(
     if (pendingTitles.has(p.what) || askedQuotes.has(`${itemAt}|${flatQ}`) || askedQuotes.has(`${atMs}|${flatQ}`)) {
       return false;
     }
-    const incomingForConflict = { what: p.what, quote: p.quote, from: source };
+    const incomingForConflict = {
+      what: p.what,
+      quote: p.quote,
+      from: source,
+      ...(p.dueAt ? { dueAt: p.dueAt } : {}),
+    };
     const hitPending = crossPendingEntries.find(({ offer, item }) =>
       quotesMatchAcrossSources(item.text, p.quote)
-      && !distinctDmRequesterConflict(incomingForConflict, { what: item.title, quote: item.text, from: offer.source }),
+      && !hardMergeConflict(incomingForConflict, {
+        what: item.title,
+        quote: item.text,
+        from: offer.source,
+        ...(item.dueAt ? { dueAt: item.dueAt } : {}),
+      }),
     );
     if (hitPending) {
       const { offer, item } = hitPending;
@@ -296,7 +306,12 @@ export function addChatTodoOffer(
     }
     const hitDone = crossRecentDoneEntries.find(({ offer, item }) =>
       quotesMatchAcrossSources(item.text, p.quote)
-      && !distinctDmRequesterConflict(incomingForConflict, { what: item.title, quote: item.text, from: offer.source }),
+      && !hardMergeConflict(incomingForConflict, {
+        what: item.title,
+        quote: item.text,
+        from: offer.source,
+        ...(item.dueAt ? { dueAt: item.dueAt } : {}),
+      }),
     );
     if (hitDone) {
       console.log(`[待确认·跨会话已处理跳过] 「${p.what.slice(0, 24)}」（${source}）与近 12h 已处理的「${hitDone.offer.source}」同原话，不再重复打扰`);

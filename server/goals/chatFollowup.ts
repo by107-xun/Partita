@@ -15,7 +15,7 @@ import { appAtDayKey, appHm, appMdHm } from "../timezone";
 import { DEFAULT_HOUR, groundedDueAt, clockOnTodoDay, clockWithoutDay, quoteDayOnly, relativeDurationAt, resolveDay, splitWhen, dueFromBareClock, dueFromQuote, findTimeSpan } from "../judge/todoJudge";
 import { hasExplicitClockTime } from "../context/groundingPacket";
 import { sameChatAs } from "../todoMerge";
-import { distinctAttributedRequesterConflict, distinctTimeWindowConflict, fromNote, resolveAuthoritativeLineSource, richFromNote } from "../todoSame";
+import { distinctRequesterConflict, distinctTimeWindowConflict, fromNote, resolveAuthoritativeLineSource, richFromNote } from "../todoSame";
 import { sharesWords } from "../judge/listenJudge";
 import { sharesCrossChatTopic } from "./crossChatContext";
 import { chatEvidence } from "../observed/store";
@@ -1042,7 +1042,7 @@ export function parseFollowups(
         quote: item.quote,
         ...(item.dueAt ? { dueAt: item.dueAt, dayOnly: !!item.dayOnlyDue } : {}),
       };
-      if (distinctAttributedRequesterConflict(freshProbe, candProbe) || distinctTimeWindowConflict(freshProbe, candProbe)) continue;
+      if (distinctRequesterConflict(freshProbe, candProbe) || distinctTimeWindowConflict(freshProbe, candProbe)) continue;
       if (forbiddenPeerDivisionMutation({
         oldWhat: item.what,
         quote,
