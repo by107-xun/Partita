@@ -47,7 +47,7 @@ const VISION_SYSTEM = [
   '只输出 JSON：',
   '{',
   '  "summary": "一两句画面概括",',
-  '  "text": "画面里能看清的文字，原样抄下来（从上到下）。看不清的跳过，绝不猜、不补全、不翻译；画面没文字就留空字符串",',
+  '  "text": "画面里能看清的文字，原样抄下来（从上到下）。看不清的跳过，绝不猜、不补全、不翻译；画面没文字就留空字符串。若画面是电子表格/排班表/名单，必须逐行按单元格用 | 分隔抄写，空单元格写 -，严禁把上一行或下一行的人名/内容顺延复制到其他行或错行",',
   `  "activity": "只能填这几个之一，都不像就留空：${ACTIVITY_KEYS.join(" / ")}",`,
   '  "facts": ["画面直接支持的事实"],',
   '  "uncertainties": ["模糊、遮挡或需要确认的内容"],',
@@ -55,7 +55,7 @@ const VISION_SYSTEM = [
   '}',
   '',
   'sensitive 在画面明显含私人聊天、账号、密钥、支付、医疗或身份证明内容时为 true。不要输出 Markdown。',
-  'text 只抄画面上真实存在的字。宁可少抄，也不要写一个画面上没有的字。',
+  'text 只抄画面上真实存在的字。宁可少抄，也不要写一个画面上没有的字；表格每行必须独立核对本行格子，绝不靠规律惯性沿用相邻行姓名。',
 ].join("\n");
 const VISION_BRIEF_SYSTEM = [
   VISION_FACT_BOUNDARY,
@@ -420,10 +420,10 @@ async function askCloudVisionFallback(imageDataUrl: string, system: string, ask:
     try {
       const client = new OpenAI({ apiKey: src.apiKey, baseURL: src.baseUrl, timeout: 60_000, maxRetries: 1 });
       const response = await client.chat.completions.create({
-        model: src.model, temperature: 0.1, max_tokens: maxTokens,
+        model: src.model, temperature: 0, max_tokens: maxTokens,
         messages: [{ role: "user", content: [
           { type: "text", text: `${system}\n\n${ask}` },
-          { type: "image_url", image_url: { url: imageDataUrl } },
+          { type: "image_url", image_url: { url: imageDataUrl, ...(maxTokens >= 800 ? { detail: "high" } : {}) } },
         ] }],
       } as never);
       const r = response as {
