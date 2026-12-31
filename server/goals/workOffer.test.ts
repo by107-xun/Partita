@@ -99,3 +99,45 @@ test("🙋 长度上限放宽：40~60 字具体中文问法与 90~180 字完整�
   assert.equal(offerSafe(richOffer), true);
   assert.notEqual(offerSafeReason({ ask: "a".repeat(70) + "？", task: "整理成一份新文档放到工作目录" }), "");
 });
+
+test("🛡️ 安全闸门去误杀：医保支付机制等学术词与纯查/转写/整理放行，真付钱与真外发仍拦截", async () => {
+  const { offerSafeReason } = await import("./workOffer");
+  assert.equal(
+    offerSafeReason({
+      ask: "要我先帮你整理这段会议录音，提取德国和日本医保支付机制的要点吗？",
+      task: "根据会议录音整理德国和日本医保支付机制与支付方式改革的核心要点，生成笔记文档",
+    }),
+    "",
+  );
+  assert.equal(
+    offerSafeReason({
+      ask: "要我帮你查微信里有没有发过文件给林同学吗？",
+      task: "翻微信记录确认之前有没有发过文件给他，把结果告诉主人",
+    }),
+    "",
+  );
+  assert.equal(
+    offerSafeReason({
+      ask: "周同学发来的语音没转成文字，要我帮你把这几条语音转成文字稿吗？",
+      task: "找到周同学发来的几条语音并转成文字稿放到任务目录，不替他发送",
+    }),
+    "",
+  );
+  assert.equal(
+    offerSafeReason({
+      ask: "要我先帮你查一下公共政策评估课底到底交不交作业吗？",
+      task: "从课程群聊天记录里核对课底要不要提交作业以及截止要求",
+    }),
+    "",
+  );
+  assert.notEqual(
+    offerSafeReason({ ask: "要我帮你支付这笔电费账单吗？", task: "扫码支付电费账单" }),
+    "",
+    "真实付款支付必须拦截",
+  );
+  assert.notEqual(
+    offerSafeReason({ ask: "要我帮你把文件发给张同学吗？", task: "把整理好的文件发送给张同学" }),
+    "",
+    "真实外发必须拦截",
+  );
+});

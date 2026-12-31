@@ -13,6 +13,7 @@ import { calendarEntries } from "../phone/calendarAgenda";
 import { privacyOn } from "../privacy";
 import { extractVenueHint } from "../goals/prepCards";
 import { matchesCourseName } from "../goals/collectiveRelevance";
+import { holidayOf } from "../goals/cnHolidays";
 import { isEntryActiveOn } from "../schedule/logic";
 import { currentTermStart, timetable } from "../schedule/store";
 import { envState } from "../state/envState";
@@ -367,7 +368,7 @@ export function extractUpcomingSocialMilestones(
 }
 
 const ASYNC_DEADLINE_ONLY_RE =
-  /(?:截止|ddl|提交|上交|交作业|交报告|发给|发到群|发群里|上传|填写|填表|填报|报备|告知|回复|核对|汇总|买票|购票|抢票|退货|续费|缴费|打卡|携带|自带|带好|带齐|带电脑|带笔记本)/i;
+  /(?:截止|ddl|提交|上交|交作业|交报告|发给|发到群|发群里|上传|填写|填表|填报|报备|告知|回复|核对|汇总|买票|购票|抢票|退货|续费|缴费|打卡|携带|自带|带好|带齐|带电脑|带笔记本|答题|在线答题|线上答题|综合作业答题|刷课|章节测验)/i;
 const LIVE_ATTENDANCE_RE =
   /(?:上课|开会|例会|组会|会议|汇报|答辩|展示|演讲|上台|考试|笔试|机考|面试|测验|小测|讲座|论坛|研讨|实验课|做实验|上机|实训|监考|巡考|值班|实习|出差|出发|高铁|火车|航班|飞机|体检|挂号|看病|复诊|牙医|预约|约见|约饭|赴约|见面|聚餐|聚会|彩排|演出|比赛|训练|健身|理发|现场|到场|参加|出席|\bpre\b|presentation)/i;
 const IN_CLASS_OR_SUBEVENT_RE =
@@ -630,6 +631,18 @@ export function extractTripPrepHints(watchers: readonly SmartWatcher[], now = Da
 
 const SUB_CHARGE_RE = /(?:自动续费|即将扣费|即将自动扣款|免费试用.{0,12}(?:结束|到期|扣费)|会员.{0,8}(?:即将到期|续费)|次月自动续费|7天免费|连续包月.{0,10}(?:扣款|到期))/;
 const SUB_CANCELLED_RE = /(?:已取消自动续费|已关闭自动续费|退订成功|取消续费成功)/;
+const AWAY_EXEMPT_DEVICE_RE = /(?:桌面副屏|副屏|desk[_-]?screen|充电站|桌充|排插|插排|路由器|网关|光猫|冰箱|净水器|鱼缸|监控|摄像头|\bNAS\b)/i;
+
+export function isAwaySafetyExemptDevice(d: { deviceKey?: string; alias?: string; domain?: string; domains?: readonly string[] }): boolean {
+  const key = String(d.deviceKey || "").trim();
+  const alias = String(d.alias || "").trim();
+  if (/desk[_-]?screen/i.test(key) || /(?:桌面副屏|副屏)/.test(alias)) return true;
+  if (AWAY_EXEMPT_DEVICE_RE.test(alias) || AWAY_EXEMPT_DEVICE_RE.test(key)) {
+    const doms = d.domains ? [...d.domains] : (d.domain ? [d.domain] : []);
+    if (!doms.some((x) => x === "light" || x === "climate" || x === "fan")) return true;
+  }
+  return false;
+}
 
 export function extractSubscriptionAlerts(
   lines: readonly { at: number; text: string; source: string }[],
@@ -642,8 +655,11 @@ export function extractSubscriptionAlerts(
     if (l.at < since) continue;
     const text = String(l.text || "").replace(/\s+/g, " ").trim();
     if (text.length < 6 || !SUB_CHARGE_RE.test(text) || SUB_CANCELLED_RE.test(text)) continue;
+    const subProdM = /【([^】]{2,16})】\s*([A-Za-z0-9\u4e00-\u9fff]{2,16})[：:]/.exec(text);
     const brandM = /【([^】]{2,16})】/.exec(text) ?? /([A-Za-z0-9\u4e00-\u9fff]{2,12})(?:会员|VIP|自动续费|免费试用|连续包月)/.exec(text);
-    const service = (brandM?.[1] || "某会员服务").trim();
+    const service = (subProdM?.[2] && subProdM[2].length >= (subProdM[1]?.length ?? 0)
+      ? subProdM[2]
+      : brandM?.[1] || "某会员服务").trim();
     const key = service.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -740,9 +756,10 @@ export function evaluateLifeAutonomy(
     }
   }
 
-  if (prefs.domains.homeSafety && signals.homeState === "away" && signals.awayMinutes >= 5 && signals.activeHomeDevices.length > 0) {
-    const first = signals.activeHomeDevices[0];
-    const names = signals.activeHomeDevices.slice(0, 3).map((d) => d.alias).join("、");
+  const hazardAwayDevices = signals.activeHomeDevices.filter((d) => !isAwaySafetyExemptDevice(d));
+  if (prefs.domains.homeSafety && signals.homeState === "away" && signals.awayMinutes >= 5 && hazardAwayDevices.length > 0) {
+    const first = hazardAwayDevices[0];
+    const names = hazardAwayDevices.slice(0, 3).map((d) => d.alias).join("、");
     cards.push({
       id: `home:${day}:away_on:${first.deviceKey}`,
       domain: "homeSafety",
@@ -1022,6 +1039,7 @@ function collectLiveSignals(now: number, busyOrQuiet: boolean): LifeAutonomySign
       const termStart = currentTermStart();
       for (const offset of [0, 1]) {
         const dMs = now + offset * 86_400_000;
+        if (holidayOf(appDayKey(dMs, tz))?.kind === "休") continue;
         const dp = appParts(dMs, tz);
         const dow = new Date(Date.UTC(dp.year, dp.month - 1, dp.day)).getUTCDay();
         const weekday = dow === 0 ? 7 : dow;
@@ -1070,6 +1088,7 @@ function collectLiveSignals(now: number, busyOrQuiet: boolean): LifeAutonomySign
       const since = now - 10 * 86_400_000;
       const rows = db.prepare(`select content, captured_at, context_json from evidence where captured_at > ?
         and (case when json_valid(context_json) then coalesce(json_extract(context_json, '$.localOnly'), 0) else 0 end) = 0
+        and (case when json_valid(context_json) then coalesce(json_extract(context_json, '$.channel'), '') else '' end) in ('notify', 'mail', 'sms', 'email')
         and (content like '%续费%' or content like '%扣费%' or content like '%扣款%' or content like '%试用%' or content like '%会员%')
         order by captured_at desc limit 30`).all(since) as { content: string; captured_at: number; context_json: string | null }[];
       return extractSubscriptionAlerts(
@@ -1130,7 +1149,7 @@ export async function refreshLifeSmartHomeCache(): Promise<void> {
         deskCharging = true;
       }
       const isControlDomain = d.domains.some((dom) => dom === "light" || dom === "climate" || dom === "fan" || dom === "switch");
-      if (isControlDomain && d.online && d.powerState === "on") {
+      if (isControlDomain && d.online && d.powerState === "on" && !isAwaySafetyExemptDevice(d)) {
         onList.push({ deviceKey: d.deviceKey, alias: d.alias, domain: d.domains[0] || "switch" });
       }
     }

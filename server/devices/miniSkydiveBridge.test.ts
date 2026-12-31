@@ -386,3 +386,38 @@ test("📣 buildMiniSkydiveOutcomeReport & extractMiniSkydiveRunOutcome：暂停
   const cut = trimAtSentenceBoundary(longText, 30);
   assert.equal(cut, "第一句已经讲清原因。第二句补充一个操作建议。");
 });
+
+test("🎯 2026-12-31 回归：直播/直播间短口令直达视觉快操，绝不误吞智能灯，且底层 JSON 异常人话兜底", () => {
+  assert.ok(parseMiniSkydiveFastGuiIntent("开一下那个第一个直播间。"));
+  assert.ok(parseMiniSkydiveFastGuiIntent("点一下第一个直播间。"));
+  assert.ok(parseMiniSkydiveFastGuiIntent("呃，点那个直播。"));
+  assert.ok(parseMiniSkydiveFastGuiIntent("点一下现在屏目。"));
+  assert.ok(parseMiniSkydiveFastGuiIntent("呃，左上角那个直播。", { recentGuiActive: true }));
+  assert.ok(parseMiniSkydiveFastGuiIntent("呃，第一个直播间了。", { recentGuiActive: true }));
+
+  assert.equal(parseMiniSkydiveFastGuiIntent("把床头灯打开"), null);
+  assert.equal(parseMiniSkydiveFastGuiIntent("开一下床头灯"), null);
+  assert.equal(parseMiniSkydiveFastGuiIntent("把台灯关掉"), null);
+
+  const badJsonOut = extractMiniSkydiveRunOutcome({
+    status: "paused",
+    steps: [],
+    last_reflection: {
+      task_completed: false,
+      should_continue: false,
+      next_action_plan: "invalid reflection JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+    },
+  });
+  assert.equal(badJsonOut.ok, false);
+  assert.equal(badJsonOut.paused, true);
+  assert.doesNotMatch(badJsonOut.summary, /invalid reflection JSON|Expecting property name/i);
+  const rep = buildMiniSkydiveOutcomeReport("打开B站客户端", {
+    ok: badJsonOut.ok,
+    status: badJsonOut.status,
+    paused: badJsonOut.paused,
+    summary: badJsonOut.summary,
+    elapsedMs: 5200,
+  });
+  assert.ok(rep);
+  assert.doesNotMatch(rep.spokenLine, /invalid reflection JSON|Expecting property name/i);
+});

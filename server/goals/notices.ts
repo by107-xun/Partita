@@ -62,7 +62,9 @@ export function schoolFromFacts(facts: readonly string[]): string {
       const isAlumni = /毕业|已从|曾读|曾经在|母校/.test(localCtx);
       const isCurrent = !isAlumni && /在读|就读|考上|录取|入学|读研|研究生|我们学校|目前在|现在在|正在/.test(localCtx);
       const weight = isCurrent ? 3 : isAlumni ? 1 : 2;
-      const name = m[0].replace(/^(?:已经?从|已从|目前在|现在在|正在|现就读于?|在[一-龥]{2,3}读|在读|就读于?|毕业于|考上了?|录取到?|读|在|从|是|于)/, "");
+      let name = m[0]
+        .replace(/^(?:(?:[一二三四五六七八九十\d]{0,2}(?:年|月))?起)?(?:已经?从|已从|目前在|现在在|正在|现就读于?|在[一-龥]{2,3}读|在读|就读于?|毕业于|考上了?|录取到?|读|在|从|是|于)/, "")
+        .replace(/^(?:北京|上海|广州|深圳|杭州|南京|成都|武汉|西安|重庆|天津|苏州|长沙|郑州|青岛|合肥|厦门|济南|宁波|无锡|东莞|佛山|沈阳|大连|福州|昆明|哈尔滨|长春|南昌|贵阳|南宁|石家庄|太原|兰州)(?=(?:中国|中华|华东|华南|华北|华中|西南|西北|东北|东南|中南|中央|全国|国际))/, "");
       if (name.length >= 4) count.set(name, (count.get(name) ?? 0) + weight);
     }
   }
@@ -471,7 +473,90 @@ export const TOPIC_PICK_SYSTEM = `下面是主人可能关心的一个话题、�
 别挑：旧闻、科普介绍、培训招生广告、营销号、代投求职机构、跟话题只沾边的；话题是游戏赛事的，玩法攻略、皮肤彩蛋、视频集锦、福利活动也别挑，只挑新版本、赛程、结果。多数时候一条都不用挑。
 只输出 JSON：{"picks":[<编号>]}`;
 
+const DROP_QUERY_PARAMS = new Set([
+  "rand", "random", "spm", "from", "ref", "fbclid", "gclid", "wpmobileexternal",
+  "share", "timestamp", "_", "t", "r", "v", "source", "s", "si", "feature",
+]);
+
+export function canonicalNoticeUrl(raw: string): string {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) return "";
+  try {
+    const u = new URL(trimmed);
+    u.hash = "";
+    const host = u.hostname.toLowerCase();
+    const dropPort = !u.port || u.port === "80" || u.port === "443" || u.port === "8443";
+    const keptParams: [string, string][] = [];
+    for (const [k, v] of u.searchParams.entries()) {
+      const kl = k.toLowerCase();
+      if (kl.startsWith("utm_") || DROP_QUERY_PARAMS.has(kl)) continue;
+      keptParams.push([k, v]);
+    }
+    keptParams.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+    let pathname = u.pathname.replace(/\/+$/, "") || "/";
+    if (host === "github.com") {
+      pathname = pathname.replace(/^(\/[^/]+\/[^/]+\/(?:blob|tree))\/[0-9a-f]{7,40}(\/.*)$/i, "$1/HEAD$2");
+    }
+    const q = keptParams.length ? `?${keptParams.map(([k, v]) => `${k}=${v}`).join("&")}` : "";
+    return `https://${host}${dropPort ? "" : `:${u.port}`}${pathname}${q}`;
+  } catch {
+    return trimmed.replace(/#.*$/, "").replace(/[?&](?:rand|utm_[^=&]+|wpmobileexternal)=[^&]*/gi, "");
+  }
+}
+
+export function normNoticeTitle(title: string): string {
+  return String(title || "")
+    .toLowerCase()
+    .replace(/[\s\-—_·:：,，。！？!?/\\|()（）【】\[\]「」"'<>]+/g, "")
+    .trim();
+}
+
+export function isLowSignalNoticeHit(hit: { title: string; url: string; snippet?: string }): boolean {
+  const title = String(hit.title || "").trim();
+  const url = String(hit.url || "").trim();
+  if (!title || !url) return true;
+  if (/[<>]\s*$/.test(title) || /^https?:\/\//i.test(title)) return true;
+  if (/\b(?:feed\.xml|rss\.xml|atom\.xml)\b|\bat\s+[0-9a-f]{7,40}\b/i.test(title)) return true;
+  if (/\/(?:feed|rss|atom)\.xml(?:[?#]|$)|github\.com\/[^/]+\/[^/]+\/blob\/[0-9a-f]{12,}\/.*\.(?:xml|json|rss)/i.test(url)) return true;
+  const asciiOnly = /^[A-Za-z0-9._\-\s]+$/.test(title);
+  if (asciiOnly && (title.length < 14 || title.split(/\s+/).filter(Boolean).length <= 1)) return true;
+  if (!asciiOnly && normNoticeTitle(title).length < 4) return true;
+  return false;
+}
+
+const TOPIC_FILLER_RE = /(?:最新|新版本|版本更新|新功能|更新公告|更新|发布|动态|新内容|新消息|官方|通知|公告|工具|软件|版本|赛事|赛程|安排|准备)/g;
+function topicCoreSignature(t: { topic: string; query: string }): string {
+  const qCore = String(t.query || "")
+    .toLowerCase()
+    .replace(TOPIC_FILLER_RE, " ")
+    .replace(/[\s\-—_·:：,，。！？!?/\\]+/g, "")
+    .trim();
+  const tCore = String(t.topic || "")
+    .toLowerCase()
+    .replace(TOPIC_FILLER_RE, " ")
+    .replace(/[\s\-—_·:：,，。！？!?/\\]+/g, "")
+    .trim();
+  return qCore.length >= 3 ? qCore : tCore;
+}
+
+export function sameNoticeTopic(a: { topic: string; query: string }, b: { topic: string; query: string }): boolean {
+  if (a.topic === b.topic || a.query === b.query) return true;
+  const ca = topicCoreSignature(a);
+  const cb = topicCoreSignature(b);
+  if (ca.length >= 3 && cb.length >= 3) {
+    if (ca === cb) return true;
+    if (ca.length >= 4 && cb.length >= 4 && (ca.includes(cb) || cb.includes(ca))) return true;
+    return false;
+  }
+  return overlap(a.topic, b.topic) >= 0.8 && a.topic.replace(/\D+/g, "") === b.topic.replace(/\D+/g, "");
+}
+
 function noteFound(f: NoticeFile, hit: FoundNotice, deps: NoticeDeps, now: number, isSchool = false): void {
+  const hitCanon = canonicalNoticeUrl(hit.url);
+  const hitNormTitle = normNoticeTitle(hit.title);
+  if (f.found.some((x) => now - x.at < 30 * 86_400_000 && ((hitCanon && canonicalNoticeUrl(x.url) === hitCanon) || (hitNormTitle.length >= 6 && normNoticeTitle(x.title) === hitNormTitle)))) {
+    return;
+  }
   f.found.push(hit);
   f.found = f.found.slice(-50);
   console.log(`[留意] 跟他有关：${hit.title}（${hit.source}）${hit.detail ? `｜${hit.detail}` : ""}`);
@@ -502,12 +587,15 @@ async function planTopics(f: NoticeFile, deps: NoticeDeps, now: number): Promise
     if (!t.stopped && t.evidence && !lines.join("\n").includes(t.evidence)) { t.stopped = true; t.stopWhy = SITUATION_CHANGED; console.log(`[留意] 不看了「${t.topic}」：${SITUATION_CHANGED}`); }
   }
   for (const t of [...stageTopics(lines, f.school), ...parseTopics(raw, lines, deps.personNames(), f.school)]) {
-    const was = f.topics.find((x) => x.topic === t.topic || x.query === t.query);
+    const was = f.topics.find((x) => sameNoticeTopic(x, t));
     if (was?.stopped && was.stopWhy === SITUATION_CHANGED && f.topics.filter((x) => !x.stopped).length < MAX_TOPICS) { was.stopped = false; was.stopWhy = undefined; was.evidence = t.evidence; continue; }
     if (was || f.topics.filter((x) => !x.stopped).length >= MAX_TOPICS) continue;
     f.topics.push({ ...t, seen: [], nextAt: now, based: false });
     console.log(`[留意] 新关注点「${t.topic}」：${t.why}｜搜 ${t.query}`);
   }
+  const active = f.topics.filter((x) => !x.stopped);
+  const stopped = f.topics.filter((x) => x.stopped).slice(-8);
+  f.topics = [...stopped, ...active];
   return true;
 }
 
@@ -517,11 +605,34 @@ async function checkTopic(f: NoticeFile, t: NoticeTopic, deps: NoticeDeps, now: 
   f.spent = { [d]: (f.spent[d] ?? 0) + 1 };
   t.nextAt = now + TOPIC_EVERY_MS;
   const hits = await deps.search(t.query);
-  const fresh = hits.filter((h) => h.url && !t.seen.includes(h.url));
-  const remember = () => { t.seen = [...fresh.map((h) => h.url), ...t.seen].slice(0, SEEN_KEEP); };
+  const seenCanon = new Set<string>();
+  for (const topic of f.topics) {
+    for (const u of topic.seen) seenCanon.add(canonicalNoticeUrl(u));
+  }
+  for (const x of f.found) {
+    if (x.url) seenCanon.add(canonicalNoticeUrl(x.url));
+  }
+  const seenTitles = new Set<string>(
+    f.found.filter((x) => now - x.at < 30 * 86_400_000).map((x) => normNoticeTitle(x.title)).filter((s) => s.length >= 6),
+  );
+  const batchCanon = new Set<string>();
+  const fresh = hits.filter((h) => {
+    if (!h.url) return false;
+    const cu = canonicalNoticeUrl(h.url);
+    if (!cu || seenCanon.has(cu) || batchCanon.has(cu)) return false;
+    batchCanon.add(cu);
+    return true;
+  });
+  const remember = () => {
+    const nextSeen = [...fresh.map((h) => canonicalNoticeUrl(h.url)), ...t.seen.map(canonicalNoticeUrl)];
+    t.seen = [...new Set(nextSeen.filter(Boolean))].slice(0, SEEN_KEEP);
+  };
   if (!t.based) { t.based = true; remember(); return; }
   const year = appParts(now).year;
   const list = fresh.filter((h) => {
+    if (isLowSignalNoticeHit(h)) return false;
+    const nt = normNoticeTitle(h.title);
+    if (nt.length >= 6 && seenTitles.has(nt)) return false;
     if (t.mustHave && !`${h.title}${h.snippet}`.includes(t.mustHave)) return false;
     if (NOT_NEWS_TITLE.test(h.title)) return false;
     const at = Date.parse(h.date);

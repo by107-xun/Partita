@@ -153,6 +153,51 @@ export function stopWatch(id: string): boolean {
   return true;
 }
 
+export function stopWatchForClosedTodo(todoId: number, state: "done" | "dropped" | "invalid" = "done"): boolean {
+  const f = load();
+  const why = state === "done" ? "待办已经结了" : state === "invalid" ? "待办已标为无效" : "待办已取消";
+  let changed = false;
+  for (const w of f.watches) {
+    if (w.state === "active" && !w.standalone && w.todoId === todoId) {
+      stop(w, why);
+      changed = true;
+    }
+  }
+  if (changed) save();
+  return changed;
+}
+
+const STOPPED_WATCH_PRUNE_MS = 7 * 86_400_000;
+export function pruneWatches(now = Date.now()): number {
+  const f = load();
+  const before = f.watches.length;
+  const seenActiveTodo = new Set<number>();
+  const kept: Watch[] = [];
+  for (const w of f.watches) {
+    if (w.state === "active") {
+      if (!w.standalone && w.todoId > 0) {
+        if (seenActiveTodo.has(w.todoId)) continue;
+        seenActiveTodo.add(w.todoId);
+      }
+      kept.push(w);
+      continue;
+    }
+    const latestNewsAt = w.news.length ? w.news[w.news.length - 1]!.at : 0;
+    const refAt = Math.max(latestNewsAt, w.createdAt || 0);
+    if (latestNewsAt > 0 && now - latestNewsAt <= RECENT_STOPPED_NEWS_MS) {
+      kept.push(w);
+    } else if (now - refAt <= STOPPED_WATCH_PRUNE_MS && kept.filter((x) => x.state !== "active").length < 24) {
+      kept.push(w);
+    }
+  }
+  const removed = before - kept.length;
+  if (removed > 0) {
+    f.watches = kept;
+    save();
+  }
+  return removed;
+}
+
 const KW_STOP = /^(?:今天|明天|后天|明早|今晚|下周|本周|周一|周二|周三|周四|周五|周六|周日|上午|下午|晚上|需要|准备|开始|完成|一下|一个|两方|一条|大概|确定|时候|进行|相关|微信|原话|聊天|提到|叫到|主人|自己|对方|通知|消息|时间|地点|事情|问题|材料|安排|老师|同学|大家|学校|视频|文件)$/;
 
 export function extractWatchKeywords(what: string, originNote = ""): string[] {
@@ -523,6 +568,7 @@ export async function watchTick(deps: WatchDeps, now = Date.now()): Promise<bool
     f.notices.shift();
     dirty = true;
   }
+  if (pruneWatches(now) > 0) dirty = true;
   if (dirty) save();
   return dirty;
 }

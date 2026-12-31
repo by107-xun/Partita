@@ -11,9 +11,14 @@ export function workOfferOn(): boolean {
 
 export const OFFER_ANY_MS = 86_400_000;
 
-const HARD_RISKY = /删|清空|清理|卸载|安装|装上|覆盖|替换|移动|挪到|重命名|改名|推送|push|commit|转发给|转发到|转发一下|帮.{0,3}转发|付款|支付|购买|下单|充值|登录|注册|订阅|格式化|重启|关机/i;
+const HARD_RISKY = /删|清空|清理|卸载|安装|装上|覆盖|替换|移动|挪到|重命名|改名|推送|push|commit|转发给|转发到|转发一下|帮.{0,3}转发|付款|购买|下单|充值|登录|注册|订阅|格式化|重启|关机/i;
+const ACADEMIC_PAYMENT_TERM_RE = /(?:医保支付|医疗支付|支付机制|支付方式|支付改革|支付体系|支付标准|支付政策|支付制度|支付目录|支付比例|支付水平|支付能力|支付方|支付大会|按病种支付|按项目支付|DRG支付|DIP支付)/gi;
+const PAYMENT_EXEC_RE = /支付/i;
 const EXISTING_FILE_WRITE_RE = /(?:补进|填进|填入|写进|写入|插入到?|塞进|加进|合并进|改写|覆写|直接改).{0,10}(?:你(?:的)?|原(?:有|来)?|那份|这份|现有)?(?:PPT|ppt|文档|表格|Excel|Word|PDF|文件|报告|讲稿|简历|作业|网页|问卷)/i;
-const SOFT_RISKY = /修改|改动|改一下|改掉|编辑|提交|发送|发给|发到|发她|发他|发过去|发出去|回复|补进|填进|写进|写入/i;
+const SOFT_RISKY = /修改|改动|改一下|改掉|编辑|提交|发送|发给|发到|发她|发他|发过去|发出去|回复|回他|回她|补进|填进|写进|写入/i;
+const PASSIVE_OR_QUERY_MENTION_RE = /(?:(?:有没有|是否|到底|要不要|没|未|刚|已|已经)?(?:发来|发过|发了|提交过|改好|改完|修改过|回复过|回没回)|(?:交不交|要不要交|发没发|改没改|有没有.{0,6}发过.{0,6}(?:给他|给她|给对方))|发给.{0,6}的|发来的|发过的|修改过的|提交的)/g;
+const READONLY_HELPER_ASK_RE = /(?:查一下|查一查|查查|搜一下|搜一搜|找一下|找找|转成?文字|转写|整理成|整理出|梳理出|汇总成|提取.{0,12}要点|速查表|核对一下|确认一下|看看有没有|查微信)/;
+const ACTIVE_OUTBOUND_IN_TASK_RE = /(?:^|[，,；;。并然后再直接]|替他|帮他|代他|给他|去)(?:发送|发给|发到|发她|发他|发过去|发出去|回复|回他|回她|提交|修改|改掉|编辑)/;
 const DRAFT_SAFE_RE = /(?:起草|拟(?:一?句|一?份|个|好)?|初稿|草稿|修改建议|优化建议|只拟不发|只产出|只准备|不替他发送|不替他提交|不发送|不提交|放到任务目录|任务目录)/;
 const IN_GAME_WORK_OFFER = /(?:打理农场|清理农场|砍树|攒木头|撸木头|浇水|浇地|收菜|下矿|挖矿|打史莱姆|打僵尸|去钓鱼|开星露谷|玩星露谷|玩我的世界|玩\s*mc(?:\b|$))/i;
 const EPHEMERAL_DESKTOP_WORK_OFFER = /(?:桌面标注|屏幕标注|视觉标注|标注.{0,10}(?:设备管理器|蓝牙|系统设置|控制面板|任务管理器|声音设置|显示设置|按钮|图标)|(?:打开|查看|检查).{0,8}(?:设备管理器|蓝牙设置|蓝牙设备|控制面板|系统设置|任务管理器|声音设置|显示设置|网络连接|计算器))/i;
@@ -43,9 +48,14 @@ export function offerSafeReason(o: WorkOffer): string {
   if (task.length > 200) return `任务描述过长（${task.length}字）`;
   if (!/[？?]$|吗$/.test(ask)) return "不是问句";
   const blob = `${ask} ${task}`;
-  if (HARD_RISKY.test(blob)) return "命中高风险动作红线";
+  const blobNoAcademicPay = blob.replace(ACADEMIC_PAYMENT_TERM_RE, "");
+  if (HARD_RISKY.test(blob) || PAYMENT_EXEC_RE.test(blobNoAcademicPay)) return "命中高风险动作红线";
   if (EXISTING_FILE_WRITE_RE.test(blob)) return "试图直接写入已有文件";
-  if (SOFT_RISKY.test(blob) && !DRAFT_SAFE_RE.test(blob)) return "涉及外发或直接修改且未声明只拟不发";
+  const askActive = ask.replace(PASSIVE_OR_QUERY_MENTION_RE, "");
+  const taskActive = task.replace(PASSIVE_OR_QUERY_MENTION_RE, "");
+  const blobActive = `${askActive} ${taskActive}`;
+  const isReadOnlyLookup = READONLY_HELPER_ASK_RE.test(ask) && !SOFT_RISKY.test(askActive) && !ACTIVE_OUTBOUND_IN_TASK_RE.test(taskActive);
+  if (SOFT_RISKY.test(blobActive) && !DRAFT_SAFE_RE.test(blob) && !isReadOnlyLookup) return "涉及外发或直接修改且未声明只拟不发";
   if (IN_GAME_WORK_OFFER.test(blob) && !GUIDE_LOOKUP_ALLOW.test(blob)) return "属于游戏局内操作";
   if (EPHEMERAL_DESKTOP_WORK_OFFER.test(blob)) return "属于即时桌面交互操作";
   return "";

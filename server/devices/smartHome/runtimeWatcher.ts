@@ -312,7 +312,9 @@ export async function runConfirmedControl(
 
   if (res.ok) {
     recordDeviceSuccess(cmd.deviceKey, now);
-    sh.lastControlled = { deviceKey: cmd.deviceKey, at: now };
+    if (!opts.fromAutoScene) {
+      sh.lastControlled = { deviceKey: cmd.deviceKey, at: now };
+    }
     let powerHint = "";
     const isPowerAct = (cmd.domain === "switch" && cmd.service === "turn_on")
       || cmd.domain === "select"

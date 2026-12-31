@@ -461,7 +461,7 @@ export function bootMiniSkydiveIfEnabled(): void {
   timer.unref?.();
 }
 
-const L3_HEAVY_TASK_RE = /(?:playwright|写代码|改代码|修bug|重构|编译|部署|终端|脚本|python|node|git|npm|安装|下载安装|写一篇|写个文档|整理文档|总结|分析|调研|论文|查文献|做ppt|做表格|excel|word|pdf|课表|待办|复盘|日报|周报|邮件|邮箱|快递|健康|步数|睡眠|台灯|空调|智能家居|导出聊天)/i;
+const L3_HEAVY_TASK_RE = /(?:playwright|写代码|改代码|修bug|重构|编译|部署|终端|脚本|python|node|git|npm|安装|下载安装|写一篇|写个文档|整理文档|总结|分析|调研|论文|查文献|做ppt|做表格|excel|word|pdf|课表|待办|复盘|日报|周报|邮件|邮箱|快递|健康|步数|睡眠|台灯|桌灯|床头灯|吸顶灯|氛围灯|灯带|插座|插排|充电站|空调|风扇|加湿器|净化器|开灯|关灯|熄灯|副屏|智能家居|导出聊天)/i;
 
 const L2_DANGEROUS_RE = /(?:付款|支付|转账|发红包|下单|提交订单|确认购买|删除文件|删掉文件|永久删除|清空回收站|格式化|卸载程序|卸载软件|发钱|改密码)/;
 
@@ -490,8 +490,8 @@ export function parseMiniSkydiveFastGuiIntent(
     return { goal: t, label: `MiniSkydive 快车道：${t.slice(0, 22)}`, mode, target };
   }
 
-  const hasPointerVerb = /(?:帮我|给我|请|现在|把)?(?:点一下|点击|双击|右键点|勾选|取消勾选|关掉|关闭|点掉|叉掉|滑到|滚到|往下滚|往上滚|向下滚|向上滚|往下翻|往上翻|拉到底|回到顶部|点开|点进去|打开|进入|切到|切换标签|关掉这个标签|新建标签|刷新页面|返回上一页|搜一下|搜索并播放|放一首|搜索|输入)/.test(t);
-  const hasUiTarget = /(?:屏幕上|页面上|页面里|页面中|当前页面|这个页面|网页上|网页里|网页中|网页版|官网|入口|浏览器(?:页面|窗口|里|中|上)?|搜索栏|地址栏|右上角|左上角|右下角|左下角|中间|按钮|链接|任务栏|图标|第一[个条]|第二[个条]|弹窗|广告|提示框|窗口里的|标签页|下一页|上一页|一页|到底|顶部|输入框|搜索框|确定|确认|取消|关闭|播放|暂停|全屏|微信里|QQ里|网易云|B站|哔哩哔哩|抖音|小红书|知乎|淘宝|京东|飞书|钉钉|歌|视频)/i.test(t);
+  const hasPointerVerb = /(?:帮我|给我|请|现在|把)?(?:点一下|点击|双击|右键点|点(?:那个|这个|开|进|掉|第)|勾选|取消勾选|关掉|关闭|关了|关一下|点掉|叉掉|滑到|滚到|往下滚|往上滚|向下滚|向上滚|往下翻|往上翻|拉到底|回到顶部|点开|点进去|打开|开一下|进入|切到|切换标签|关掉这个标签|新建标签|刷新页面|返回上一页|搜一下|搜索并播放|放一首|搜索|输入)/.test(t);
+  const hasUiTarget = /(?:屏幕上|屏幕|屏目|页面上|页面里|页面中|当前页面|这个页面|网页上|网页里|网页中|网页版|官网|入口|浏览器(?:页面|窗口|里|中|上)?|搜索栏|地址栏|右上角|左上角|右下角|左下角|中间|按钮|链接|任务栏|图标|第[一二三四五六七八九十\d]+[个条项]|弹窗|广告|提示框|窗口里的|窗口|界面|客户端|直播间|直播|投稿|评论|弹幕|首页|推荐|频道|菜单|选项|列表|卡片|标签页|下一页|上一页|一页|到底|顶部|输入框|搜索框|确定|确认|取消|关闭|播放|暂停|全屏|微信里|QQ里|网易云|B站|哔哩哔哩|抖音|小红书|知乎|淘宝|京东|飞书|钉钉|歌|视频)/i.test(t);
   const pureBareOpen = /^(?:请|麻烦)?(?:帮我|给我)?(?:直接)?(?:打开|启动|开一下)(?:一下)?\s*(?:微信|QQ|浏览器|Chrome|Edge|网易云(?:音乐)?|QQ音乐|B站|哔哩哔哩|抖音|小红书|知乎|淘宝|京东|飞书|钉钉|高德)[。！!吧呀]*$/i.test(t);
   if (hasPointerVerb && hasUiTarget && !pureBareOpen) {
     return { goal: t, label: `桌面视觉快操：${t.slice(0, 22)}`, mode, target };
@@ -503,11 +503,14 @@ export function parseMiniSkydiveFastGuiIntent(
   }
 
   if (opts?.recentGuiActive) {
-    if (/^(?:呃|嗯|那|再|然后|现在|先)?[，,\s]*(?:帮我|给我|请)?(?:搜索|搜一下|搜|输入|点一下|点击|点开|点|选|打开|关掉|关闭|往下翻|往上翻|刷新|返回|继续|接着|依次)/.test(t)) {
+    if (/^(?:呃|嗯|那|再|然后|现在|先)?[，,\s]*(?:帮我|给我|请)?(?:搜索|搜一下|搜|输入|点一下|点击|点开|点|选|打开|开一下|关掉|关闭|关了|关一下|往下翻|往上翻|刷新|返回|继续|接着|依次)/.test(t)) {
       return { goal: t, label: `桌面连续快操：${t.slice(0, 22)}`, mode, target };
     }
-    if (t.length <= 24 && /^(?:呃|嗯|那)?[，,\s]*(?:(?:第[一二三四五六七八九十\d]+[个条项页章题]|最(?:上面|下面|左边|右边|新)(?:那|这)?[个条]|(?:未完成|已完成|上面|下面|左边|右边)(?:的)?(?:那|这)?[个条])[^，。！？]{0,14})[。！!吧呀]*$/.test(t)) {
-      return { goal: `点击页面上的「${t.replace(/[。！!吧呀]+$/, "")}」`, label: `桌面连续点选：${t.slice(0, 20)}`, mode, target };
+    if (t.length <= 24 && /^(?:呃|嗯|那)?[，,\s]*(?:(?:那个|这个)?(?:第[一二三四五六七八九十\d]+[个条项页章题]|最(?:上面|下面|左边|右边|新)(?:那|这)?[个条]|(?:未完成|已完成|上面|下面|左边|右边)(?:的)?(?:那|这)?[个条])[^，。！？]{0,14})[。！!吧呀啊呢了]*$/.test(t)) {
+      return { goal: `点击页面上的「${t.replace(/^[呃嗯那，,\s]+|[。！!吧呀啊呢了]+$/g, "")}」`, label: `桌面连续点选：${t.slice(0, 20)}`, mode, target };
+    }
+    if (t.length <= 24 && /^(?:呃|嗯|那|就)?[，,\s]*(?:(?:左上角|右上角|左下角|右下角|左边|右边|上面|下面|中间|顶部|底部)(?:的)?(?:那个|这个)?[^，。！？]{1,14})[。！!吧呀啊呢了]*$/.test(t)) {
+      return { goal: `点击页面上的「${t.replace(/^[呃嗯那就，,\s]+|[。！!吧呀啊呢了]+$/g, "")}」`, label: `桌面连续点选：${t.slice(0, 20)}`, mode, target };
     }
   }
 
@@ -748,6 +751,17 @@ export function buildMiniSkydivePhoneHandoffText(
   };
 }
 
+const TECHNICAL_REFLECTION_ERR_RE = /invalid reflection json|expecting property name|jsondecodeerror|unterminated string/i;
+
+function sanitizeMiniSkydivePlanText(raw: string): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (TECHNICAL_REFLECTION_ERR_RE.test(s)) {
+    return "刚才视觉模型返回格式出了点小岔子，先停下来了，你可以换个说法再让我试一次。";
+  }
+  return s;
+}
+
 function cleanMiniSkydiveSayText(raw: string): string {
   let s = String(raw || "").trim();
   const plusDoneIdx = s.search(/["”]\s*\+\s*done\b/i);
@@ -789,7 +803,7 @@ export function extractMiniSkydiveRunOutcome(j: Record<string, unknown>): {
     ? (j.last_reflection as Record<string, unknown>)
     : null;
   const reflCompleted = typeof refl?.task_completed === "boolean" ? refl.task_completed : undefined;
-  const reflPlan = typeof refl?.next_action_plan === "string" ? refl.next_action_plan.trim() : "";
+  const reflPlan = sanitizeMiniSkydivePlanText(typeof refl?.next_action_plan === "string" ? refl.next_action_plan.trim() : "");
 
   const directText = cleanMiniSkydiveSayText(
     String(j.final_text ?? j.reply ?? j.summary ?? j.message ?? "").trim(),

@@ -340,3 +340,111 @@ test("🎒 课前准备卡跨周回看课程群携带要求（7天前携带电�
   assert.match(cards[0].recentClues[0].text, /携带电脑/);
   assert.ok(cards[0].checklist.some((c) => c.kind === "clue" && c.status === "warn" && /携带电脑/.test(c.text)));
 });
+
+test("🛡️ 准备卡拦截跨事件噪声线索（反恐短信/ChatGPT/Chrome/模糊王者图/串科文件）、宅家活动不提示出门添衣、法定节假日不排课", () => {
+  const now = Date.parse("2026-12-30T12:00:00+08:00");
+  const coldWeather = { tempC: 2, lowC: -2, highC: 7, code: "clear" as const, label: "晴", updatedAt: now };
+
+  const cards = buildActionablePrepCards({
+    now,
+    todos: [
+      {
+        id: 202,
+        what: "12 月 30 日 13:00 与林同学、周同学玩瓦瓦",
+        dueAt: "2026-12-30T13:00:00+08:00",
+        createdAt: "2026-12-30T11:00:00+08:00",
+        origin: "extracted",
+        originNote: "微信群「宿舍开黑群」",
+        confidence: 0.9,
+        discharge: "at_time",
+        state: "open",
+        askedAt: "",
+        leadMin: 15,
+        remindedAt: "",
+        closedAt: "",
+        closedWhy: "",
+      },
+      {
+        id: 206,
+        what: "应用统计分析1班当堂测试结课（带电脑，教学楼D楼D501）",
+        dueAt: "2026-12-30T13:30:00+08:00",
+        createdAt: "2026-12-23T15:30:00+08:00",
+        origin: "extracted",
+        originNote: "微信群「应用统计分析」",
+        confidence: 0.9,
+        discharge: "at_time",
+        state: "open",
+        askedAt: "",
+        leadMin: 30,
+        remindedAt: "",
+        closedAt: "",
+        closedWhy: "",
+      },
+    ],
+    timetableEntries: [
+      {
+        id: "3-13:30-人工智能",
+        course: "人工智能1班",
+        weekday: 3,
+        start: "14:00",
+        end: "15:40",
+        place: "教B-202",
+        teacher: "张老师",
+        weeks: "1-20周",
+        source: "截图",
+        createdAt: Date.parse("2026-09-01T08:00:00+08:00"),
+      },
+    ],
+    termStart: "2026-08-31",
+    weather: coldWeather,
+    privacy: false,
+    readyFilesLookup: () => [],
+    recentObsLookup: () => [
+      { fromMs: now - 30 * 60_000, sourceLabel: "信息", statement: "中国移动：【某省反恐怖工作领导小组】谨防人工智能电信诈骗", channel: "notify" },
+      { fromMs: now - 25 * 60_000, sourceLabel: "ChatGPT", statement: "ChatGPT 正在讨论人工智能 Live2D 立绘绘制笔记", channel: "screen" },
+      { fromMs: now - 20 * 60_000, sourceLabel: "Chrome", statement: "Soul-Link 管理台 人工智能调试日志", channel: "screen" },
+      { fromMs: now - 15 * 60_000, sourceLabel: "虎牙王者开黑群", statement: "[图片·只有缩略图，里面具体写了啥看不清] 人工智能王者战绩", channel: "chat" },
+      { fromMs: now - 10 * 60_000, sourceLabel: "赵同学", statement: "发来文件：环境工程文献综述汇报分析.pptx", channel: "chat" },
+    ],
+    holidayLookup: () => null,
+  });
+
+  const gaming = cards.find((c) => c.todoId === 202);
+  assert.ok(gaming);
+  assert.equal(gaming!.weatherAdvice, "", "在家打瓦瓦不应提示室外偏冷出门加外套");
+  assert.equal(gaming!.checklist.some((c) => c.kind === "weather"), false);
+
+  const exam = cards.find((c) => c.todoId === 206);
+  assert.ok(exam);
+  assert.equal(exam!.recentClues.length, 0, "不同学科的 HTA 文献汇报不得串入数量分析考试准备卡");
+
+  const aiClass = cards.find((c) => c.kind === "class");
+  assert.ok(aiClass);
+  assert.equal(aiClass!.recentClues.length, 0, "反恐短信、ChatGPT/Chrome 屏幕噪声与游戏群模糊图均不得混入课前准备卡");
+
+  const holidayCards = buildActionablePrepCards({
+    now: Date.parse("2027-01-01T08:00:00+08:00"),
+    todos: [],
+    timetableEntries: [
+      {
+        id: "5-09:55-测试课",
+        course: "测试课程1班",
+        weekday: 5,
+        start: "09:55",
+        end: "11:35",
+        place: "A101",
+        teacher: "王老师",
+        weeks: "1-20周",
+        source: "截图",
+        createdAt: Date.parse("2026-09-01T08:00:00+08:00"),
+      },
+    ],
+    termStart: "2026-08-31",
+    weather: coldWeather,
+    privacy: false,
+    readyFilesLookup: () => [],
+    recentObsLookup: () => [],
+    holidayLookup: (dayKey) => (dayKey === "2027-01-01" ? { kind: "休", name: "元旦" } : null),
+  });
+  assert.equal(holidayCards.length, 0, "法定节假日放假当天不生成课前准备卡");
+});

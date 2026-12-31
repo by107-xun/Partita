@@ -1,4 +1,5 @@
 import { type EventOffer, openEventOffers, retireEventOffer } from "../goals/eventOffers";
+import { stopWatchForClosedTodo } from "../goals/watch";
 import { todoIdOfOffer } from "../appTasks/todoTasks";
 import { whatOverlap } from "../judge/todoJudge";
 import { clearPendingIf } from "../state/askState";
@@ -20,8 +21,12 @@ export function offersToRetire(t: Pick<TodoRow, "id" | "what" | "originNote">, o
 
 export function startTicketSync(onChange: () => void): void {
   onTodoClosed(({ id, state }) => {
+    const watchStopped = stopWatchForClosedTodo(id, state);
     const t = listTodos(100_000).find((x) => x.id === id);
-    if (!t) return;
+    if (!t) {
+      if (watchStopped) { try { onChange(); } catch {  } }
+      return;
+    }
     const gone = offersToRetire(t, openEventOffers());
     const goneIds = new Set(gone.map((g) => g.id));
     for (const o of gone) {
@@ -30,6 +35,6 @@ export function startTicketSync(onChange: () => void): void {
       console.log(`[一张单] 待办 #${id}「${t.what.slice(0, 24)}」${stateLabel} → 撤掉挂着的帮办「${o.ask.slice(0, 30)}」`);
     }
     clearPendingIf((p) => p.kind === "workOffer" && (goneIds.has(p.goalId) || p.goalId === `todo:${id}` || todoIdOfOffer(p.goalId) === id));
-    if (gone.length) { try { onChange(); } catch {  } }
+    if (gone.length || watchStopped) { try { onChange(); } catch {  } }
   });
 }

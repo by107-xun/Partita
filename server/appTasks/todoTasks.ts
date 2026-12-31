@@ -145,6 +145,7 @@ const EXPLICIT_WRITE_NOTICE_RE = /(?:起草|撰写|制作|做一份|写一份|�
 const TODO_TRANSCRIBE_RE = /(?:转成?文字|转文字|转写|语音转|录音转|音频转|视频转|提取字幕|整理成?文字稿|出文字稿|转文本)/;
 const TODO_DATA_RE = /(?:数据分析|统计分析|亚组|疗效数据|安全性数据|基线数据|个体数据|临床数据|提取数据|整理数据|汇总数据|处理数据|清洗数据|数据汇总|数据整理|数据提取|做.{0,12}(?:数据|统计|图表|表格|分析)|Excel|表格|xlsx|csv|画图|制图|图表|建模|回归分析|显著性|Meta分析|生存分析|KM曲线|森林图)/i;
 const SLIDE_WORDS = /(?:答辩|汇报|述职|演讲|路演|开题|ppt|幻灯片|演示文稿|讲稿)/i;
+const EXPLICIT_WRITTEN_REPORT_RE = /(?:文字版(?:报告|论文|材料|作业|文稿)?|小论文|书面报告|纸质版报告|课程论文|综述论文|论文初稿|Word版)/i;
 const TODO_RESEARCH_RE = /(?:文献检索|系统检索|文献综述|综述|查文献|找文献|查资料|找资料|收集资料|调研|市场调研|竞品分析|政策梳理|案例对比|对比分析|资料汇总|证据检索)/i;
 const TODO_CODE_RE = /(?:写|编|跑|调试|开发|实现|修改|优化)?(?:代码|脚本|python|sql|r语言|stata|spss|matlab|爬虫|自动化脚本|程序代码)/i;
 const TODO_WRITING_RE = /(?:报告|方案|论文|简历|申请书|大作业|小组作业|课程作业|书面作业|作业|初稿|文稿|文档|提纲|大纲|总结|心得|体会|书评|案例分析|策论|翻译|润色|校对|降重|排版|改写|回复审稿意见|\bWord\b|\bPDF\b)/i;
@@ -195,6 +196,10 @@ export function classifyDelegableTodo(what: string, originNote = ""): { kind: De
 
   if (TODO_TRANSCRIBE_RE.test(w)) return { kind: "transcribe", files: "文字稿" };
   if (TODO_DATA_RE.test(w)) return { kind: "data", files: "数据与表格" };
+  const wNoParen = w.replace(/[（(][^）)]*[）)]/g, "");
+  if (EXPLICIT_WRITTEN_REPORT_RE.test(w) && !SLIDE_WORDS.test(wNoParen)) {
+    return { kind: "writing", files: "文档" };
+  }
   if (SLIDE_WORDS.test(w)) return { kind: "slide", files: "PPT 和讲稿" };
   if (TODO_RESEARCH_RE.test(w)) return { kind: "research", files: "调研文档" };
   if (TODO_CODE_RE.test(w)) return { kind: "code", files: "代码" };

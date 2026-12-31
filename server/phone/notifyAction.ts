@@ -31,6 +31,8 @@ const DEADLINE_ACTION_RE = /(?:面试|复试|笔试|答辩|评审|宣讲会|体�
 const WORK_ACTION_RE = /(?:待审批|审批提醒|请审批|会议邀请|日程提醒|任务指派|指派给你|截止时间|请于.{0,12}(?:提交|回复|确认|完成|签字|盖章|参加)|麻烦.{0,12}(?:提交|发给我|确认|审批|签字|核对))/;
 
 const VERIFY_OR_PROMO_RE = /验证码|校验码|动态码|退订|回复\s*TD\b|优惠券|满\d+减\d+|限时特惠|领红包|积分兑换|会员专享|充值立减|充值返|充\d+送\d+|领券充值|特惠续费|续费立减|大促|狂欢节/i;
+const PUBLIC_BROADCAST_SMS_RE = /(?:汽车报废更新|以旧换新|补贴政策|补贴申领|消费补贴|购车补贴|家电补贴|详情可拨打12345|反恐怖|反诈|防诈骗|谨防诈骗|国家反诈|公益短信|文明交通|森林防火|安全生产宣传|消防宣传|防溺水宣传|谨防电信)/;
+const CARRIER_GOV_PROMO_SENDER_RE = /(?:中国移动|中国联通|中国电信|10086|10010|10000|商务厅|应急管理厅|公安厅|政务服务|宣传部|反诈中心)/;
 
 function cleanSnippet(s: string, max = 44): string {
   const c = String(s || "").replace(/\s+/g, " ").trim();
@@ -46,7 +48,15 @@ export function extractActionableNotification(
   const title = String(m.title ?? "").replace(/\s+/g, " ").trim();
   const text = String(m.text ?? "").replace(/\s+/g, " ").trim();
   const body = title && text && title !== text ? `${title}：${text}` : title || text;
-  if (!body || VERIFY_OR_PROMO_RE.test(body)) return null;
+  if (!body || VERIFY_OR_PROMO_RE.test(body) || PUBLIC_BROADCAST_SMS_RE.test(body)) return null;
+  if (
+    CARRIER_GOV_PROMO_SENDER_RE.test(body)
+    && !URGENT_ARREARS_RE.test(body)
+    && !BILL_ACTION_RE.test(body)
+    && /(?:补贴|宣传|公益|倒计时|申领|政策|关注.{0,8}公众号|活动)/.test(body)
+  ) {
+    return null;
+  }
 
   let kind: ExtractedNotifyAction["kind"] | null = null;
   let prefix = "";

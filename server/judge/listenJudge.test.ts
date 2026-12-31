@@ -360,3 +360,33 @@ test("🎮🎬 情境感知对象闸 + 桌宠能做 vs 队友能做能力分流�
     "无音频遥测时，最小化挂托盘的 Oopz 也不误锁",
   );
 });
+
+test("🎯 2026-12-31 回归：群聊模式下主人发出的明确桌面/窗口/直播间操控指令不该被静默吞掉", async () => {
+  const { shouldBypassGroupSilenceForOwnerCommand } = await import("./listenJudge");
+  for (const cmd of [
+    "把把网易云的那个界面关掉。",
+    "现在这个最前面的什么店面把它关了，我不要这个投稿。",
+    "呃，点那个直播。",
+    "点一下现在屏目。",
+    "点一下第一个直播间。",
+    "开一下那个第一个直播间。",
+  ]) {
+    assert.equal(
+      shouldBypassGroupSilenceForOwnerCommand({ text: cmd, petName: "团子", deviceNames: ["床头灯"] }),
+      true,
+      `主人桌面操控指令在群聊模式下也应放行：${cmd}`,
+    );
+  }
+  for (const nonCmd of [
+    "他不会听你的他有声纹识别的",
+    "刚才不是开过了吗让那关灯了关灯",
+    "你今天中午吃啥",
+    "这波打得真漂亮",
+  ]) {
+    assert.equal(
+      shouldBypassGroupSilenceForOwnerCommand({ text: nonCmd, petName: "团子", deviceNames: ["床头灯"] }),
+      false,
+      `非操控闲聊或第三人称介绍仍保持群聊克制：${nonCmd}`,
+    );
+  }
+});

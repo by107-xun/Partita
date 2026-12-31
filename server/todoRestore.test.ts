@@ -129,3 +129,10 @@ test("📋 sortTodosByDueAt：已完结待办按消除/完结时间从近到远�
   const sorted = sortTodosByDueAt(rows);
   assert.deepEqual(sorted.map((r) => r.id), [120, 50, 200, 180]);
 });
+
+test("⏱ lastDueEvidenceAt：识别手动改定、改期消息、事件综合更新与时间来源，防旧消息回滚新时间", async () => {
+  const { lastDueEvidenceAt } = await import("./todos");
+  const note = "微信原话：19:00\n又提到：队友甲：7：10？\n[时间来源|1798453320000]\n[事件综合更新|1798453486526|旧:今天开黑] 更新时间为 19:10";
+  assert.equal(lastDueEvidenceAt(note), 1798453486526);
+  assert.equal(lastDueEvidenceAt("又提到：新消息\n[时间来源|1798453320000]"), 1798453320000);
+});

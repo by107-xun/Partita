@@ -63,3 +63,34 @@ test("🌅🌙 主动晨间/晚间简报：融合课表、天气带伞提醒、�
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("🎊 晚间简报尊重节假日放假不报假课、使用明日预报温度、不重复拼接日期前缀并修剪断句标点", () => {
+  const newYearsEve = Date.parse("2026-12-31T22:45:00+08:00");
+  const e = buildDailyBriefing("evening", newYearsEve, {
+    timetable: [
+      { id: "c1", weekday: 5, start: "09:55", end: "11:35", course: "马克思主义与社会科学方法论", place: "A201", source: "手打", createdAt: newYearsEve },
+    ],
+    holiday: { kind: "休", name: "元旦" },
+    weather: {
+      tempC: 8, lowC: 1, highC: 9, code: "clear", label: "晴", updatedAt: newYearsEve,
+      tomorrowLabel: "多云", tomorrowCode: "cloudy", tomorrowLowC: -4, tomorrowHighC: 2,
+    },
+    openTodos: [{
+      id: 10,
+      what: "1月1日 13:30 参加跨年线上复盘交流会（含年度总结与下阶段计划｜",
+      dueAt: "2027-01-01T13:30:00+08:00",
+      leadMin: 30,
+      state: "open",
+      discharge: "at_time",
+      createdAt: "2026-12-30T10:00:00+08:00",
+    } as never],
+    runs: [],
+    turnTracked: [],
+    wellnessNote: null,
+  });
+  assert.deepEqual(e.sections.classes, [], "元旦放假明天不应列出课表课程");
+  assert.match(e.summary, /元旦放假，没有排课/);
+  assert.match(e.summary, /明日天气 多云 -4~2°C/, "晚间简报应报明日预报而非当日气温");
+  assert.doesNotMatch(e.summary, /1月1日 13:30 1月1日/, "不应重复拼接日期前缀");
+  assert.doesNotMatch(e.sections.todos[0] ?? "", /[（｜]$/, "截断尾部不应留残缺标点");
+});

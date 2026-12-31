@@ -312,7 +312,7 @@ import { applyPendingCoreRestore } from "./storage/coreBackup";
 import { handleSystemBackupHttpRequest } from "./system/backup";
 import { brainScheduler } from "./runtime/scheduler";
 import { closeStateStore, stateStoreStats } from "./storage/stateStore";
-import { dispatchPcDesktopBubble } from "./devices/outbox";
+import { dispatchPcDesktopBubble, hasRecentSentDelivery } from "./devices/outbox";
 import { buildDailyBriefingRichBubble, buildLifeNudgeRichBubble, buildMediaRichBubble, buildPrepCardRichBubble, buildTodoReminderRichBubble } from "./devices/richBubble";
 import { markPrepBubbleSent, pickActionablePrepTrigger } from "./goals/prepCards";
 import { getCachedWeather } from "./weather";
@@ -1917,6 +1917,7 @@ setPhoneOnSeen((text, media) => {
   broadcast({ type: "idle_thought", payload: { text, emotion: "curious", ...(rich ? { rich } : {}) } });
 });
 let lifeAutonomyCheckInFlight = false;
+const prepRetryBackoff = new Map<string, number>();
 brainScheduler.register({
   id: "nudge_and_life",
   label: "桌宠无声气泡与生活轻提示",
@@ -1973,8 +1974,11 @@ brainScheduler.register({
         const todoIdNum = isTodoDue ? Number(n.key.slice(5)) : NaN;
         const dueTodoObj = Number.isFinite(todoIdNum) ? todos.find((x) => x.id === todoIdNum) : undefined;
         const richCard = dueTodoObj ? buildTodoReminderRichBubble(dueTodoObj, n.text) : undefined;
+        const nudgeOutboxId = n.key === "break"
+          ? `pc:nudge:${n.key}:${Math.floor(now / 600_000)}`
+          : `pc:nudge:${n.key}`;
         const res = dispatchPcDesktopBubble({
-          id: `pc:nudge:${n.key}:${Math.floor(now / 600_000)}`,
+          id: nudgeOutboxId,
           kind: isTodoDue ? "due_reminder" : "inform",
           urgency: isTodoDue ? "high" : "normal",
           title: isTodoDue ? "待办快到了" : "桌面贴心提醒",
@@ -1986,46 +1990,65 @@ brainScheduler.register({
             console.log(`[提醒·无声] ${text}`);
           },
         });
+        if (!res.sent && !isTodoDue && (res.action === "defer_brief" || res.action === "suppress_cap" || res.action === "blocked_privacy" || res.action === "dedup_recent")) {
+          noteNudgeSent(n.key, now);
+        }
         if (res.sent) return;
       }
     }
     if (!urgentOnly) {
       const prepHit = pickActionablePrepTrigger(now);
       if (prepHit) {
-        let delivered = false;
-        if (pet && !mobileAway) {
-          const prepRich = buildPrepCardRichBubble(prepHit.card, prepHit.summaryLine, getCachedWeather(now));
-          const prepRes = dispatchPcDesktopBubble({
-            id: `pc:prep:${prepHit.card.cardKey}`,
-            kind: "due_reminder",
-            urgency: "normal",
-            title: `临场准备·${prepHit.card.dueHm}`,
-            text: prepHit.summaryLine,
-            now,
-            deliver: (text) => {
-              delivered = true;
-              archiveMessage("idle_thought", text, { meta: { source: "prep_card", cardKey: prepHit.card.cardKey, reasons: prepHit.reasons } });
-              send(pet, { type: "idle_thought", payload: { text, emotion: "curious", rich: prepRich } });
-              console.log(`[行动准备卡·临场预检] ${text}`);
-            },
-          });
-          if (prepRes.sent) delivered = true;
-        }
-        if (mobileAway || !pet) {
-          const pushed = pushPhoneNotice(
-            prepHit.summaryLine,
-            `临场准备·${prepHit.card.dueHm}`,
-            undefined,
-            { id: `phone:prep:${prepHit.card.cardKey}`, kind: "due_reminder" },
-          );
-          if (pushed) {
-            delivered = true;
-            archiveMessage("idle_thought", prepHit.summaryLine, { meta: { source: "prep_card_phone", cardKey: prepHit.card.cardKey } });
+        const retryUntil = prepRetryBackoff.get(prepHit.card.cardKey) ?? 0;
+        if (now < retryUntil) {
+          // 冷却中，避免每 30 秒重复尝试并刷屏跳过日志
+        } else {
+          let delivered = false;
+          let alreadyHandled = false;
+          const prepPhoneId = `phone:prep:${prepHit.card.cardKey}`;
+          if (hasRecentSentDelivery(prepPhoneId, 24 * 3_600_000, now)) {
+            alreadyHandled = true;
           }
-        }
-        if (delivered) {
-          markPrepBubbleSent(prepHit.card.cardKey, now);
-          return;
+          if (!alreadyHandled && pet && !mobileAway) {
+            const prepRich = buildPrepCardRichBubble(prepHit.card, prepHit.summaryLine, getCachedWeather(now));
+            const prepRes = dispatchPcDesktopBubble({
+              id: `pc:prep:${prepHit.card.cardKey}`,
+              kind: "due_reminder",
+              urgency: "normal",
+              title: `临场准备·${prepHit.card.dueHm}`,
+              text: prepHit.summaryLine,
+              now,
+              deliver: (text) => {
+                delivered = true;
+                archiveMessage("idle_thought", text, { meta: { source: "prep_card", cardKey: prepHit.card.cardKey, reasons: prepHit.reasons } });
+                send(pet, { type: "idle_thought", payload: { text, emotion: "curious", rich: prepRich } });
+                console.log(`[行动准备卡·临场预检] ${text}`);
+              },
+            });
+            if (prepRes.sent) delivered = true;
+            else if (prepRes.action === "dedup_recent") alreadyHandled = true;
+          }
+          if (!alreadyHandled && (mobileAway || !pet)) {
+            const pushed = pushPhoneNotice(
+              prepHit.summaryLine,
+              `临场准备·${prepHit.card.dueHm}`,
+              undefined,
+              { id: prepPhoneId, kind: "due_reminder" },
+            );
+            if (pushed) {
+              delivered = true;
+              archiveMessage("idle_thought", prepHit.summaryLine, { meta: { source: "prep_card_phone", cardKey: prepHit.card.cardKey } });
+            } else if (hasRecentSentDelivery(prepPhoneId, 24 * 3_600_000, now)) {
+              alreadyHandled = true;
+            }
+          }
+          if (delivered || alreadyHandled) {
+            prepRetryBackoff.delete(prepHit.card.cardKey);
+            markPrepBubbleSent(prepHit.card.cardKey, now);
+            if (delivered) return;
+          } else {
+            prepRetryBackoff.set(prepHit.card.cardKey, now + 10 * 60_000);
+          }
         }
       }
     }
@@ -2045,7 +2068,7 @@ brainScheduler.register({
             const res = dispatchPcDesktopBubble({
               id: `pc:life:${card.id}:${Math.floor(now / 1_800_000)}`,
               kind: "inform",
-              title: `生活关怀·${card.domain}`,
+              title: `生活关怀·${card.badge}`,
               text: lifeNudge.text,
               now,
               deliver: (text) => {

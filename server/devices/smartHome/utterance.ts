@@ -273,6 +273,23 @@ const LIGHT_RESTORE_BRIGHT_RE = /(?:亮度调回|亮度恢复|恢复(?:原来)?�
 const LIGHT_WARMER_RE = /(?:暖一点|暖一些|调暖|偏暖|暖光|黄一点|黄一些|护眼)/;
 const LIGHT_COOLER_RE = /(?:冷一点|冷一些|调冷|白一点|白一些|调白|偏白|冷白|冷光|日光)/;
 const LIGHT_POWER_QUERY_RE = /(?:多少瓦|几瓦|功率|电量(?:多少|还有|剩多少|几)|温度|湿度|状态|开着吗|关着吗|亮度多少|在线吗|连着吗)/;
+const NON_SMART_HOME_OBJECT_RE = /(?:直播间|直播|视频|弹幕|评论|网页|页面|窗口|界面|客户端|软件|应用|任务栏|标签页|按钮|链接|弹窗|投稿|微信|QQ|网易云|B站|哔哩哔哩|抖音|小红书|知乎|浏览器|Chrome|Edge|文件|文件夹|文档|歌曲|音乐|电影|番剧)/i;
+
+function canUseMultiTurnSmartHomeTarget(
+  text: string,
+  ops: { hasAttrAdjust: boolean; isPowerOrStateQuery: boolean; isTurnOn: boolean; isTurnOff: boolean },
+): boolean {
+  if (text.length > 32) return false;
+  if (NON_SMART_HOME_OBJECT_RE.test(text)) return false;
+  if (ops.hasAttrAdjust || ops.isPowerOrStateQuery) return true;
+  if (!ops.isTurnOn && !ops.isTurnOff) return false;
+  const leftover = text
+    .replace(/(?:请你?|麻烦|帮我|给我|替我|现在|再|先|把|将|重新|顺便|顺手|一下|一点|那个|这个|刚才那个|刚才的|它|他|她|呢|吧|啊|呀|啦|咯|哦|了)/g, "")
+    .replace(/(?:打开|开一下|帮我开|开灯|开启|通电|关掉|关闭|关一下|帮我关|关灯|熄灯|断电|开|关)/g, "")
+    .replace(/[\s，,。！!？?、~～]+/g, "")
+    .trim();
+  return leftover.length === 0;
+}
 
 export function isDeterministicSmartHomeFastCommand(raw: string, now = Date.now()): boolean {
   const text = normalizeCommandTypos(String(raw || "").trim());
@@ -290,12 +307,15 @@ export function isDeterministicSmartHomeFastCommand(raw: string, now = Date.now(
   const pctMatch = /(?:亮度|调到|设为|设成|调成)\s*(\d{1,3})\s*%?/.test(text);
   const colorMatch = COLOR_NAME_MAP.some(([re]) => re.test(text) && /(?:调成|换成|变成|改成|色|光)/.test(text));
   const isPowerOrStateQuery = LIGHT_POWER_QUERY_RE.test(text);
-  if (!isTurnOn && !isTurnOff && !isBrighter && !isDimmer && !isRestoreBrightness && !isWarmer && !isCooler && !pctMatch && !colorMatch && !isPowerOrStateQuery) {
+  const hasAttrAdjust = Boolean(isBrighter || isDimmer || isRestoreBrightness || isWarmer || isCooler || pctMatch || colorMatch);
+  if (!isTurnOn && !isTurnOff && !hasAttrAdjust && !isPowerOrStateQuery) {
     return false;
   }
   const target = findAdoptedDevice(text, now);
   if (!target) return false;
-  if (target.fromMultiTurn && text.length > 32) return false;
+  if (target.fromMultiTurn && !canUseMultiTurnSmartHomeTarget(text, { hasAttrAdjust, isPowerOrStateQuery, isTurnOn, isTurnOff })) {
+    return false;
+  }
   return true;
 }
 
@@ -777,14 +797,17 @@ export async function handleSmartHomeUtterance(
   const pctMatch = /(?:亮度|调到|设为|设成|调成)\s*(\d{1,3})\s*%?/.exec(text);
   const colorMatch = COLOR_NAME_MAP.find(([re]) => re.test(text) && /(?:调成|换成|变成|改成|色|光)/.test(text));
 
-  const hasControlIntent = Boolean(isTurnOn || isTurnOff || isBrighter || isDimmer || isRestoreBrightness || isWarmer || isCooler || pctMatch || colorMatch);
+  const hasAttrAdjust = Boolean(isBrighter || isDimmer || isRestoreBrightness || isWarmer || isCooler || pctMatch || colorMatch);
+  const hasControlIntent = Boolean(isTurnOn || isTurnOff || hasAttrAdjust);
   if (!isPowerOrStateQuery && !hasControlIntent) return tryFuzzyPlan();
 
   const target = findAdoptedDevice(text, now);
   if (!target) return tryFuzzyPlan();
   const { dev, fromMultiTurn } = target;
 
-  if (fromMultiTurn && text.length > 32) return tryFuzzyPlan();
+  if (fromMultiTurn && !canUseMultiTurnSmartHomeTarget(text, { hasAttrAdjust, isPowerOrStateQuery, isTurnOn, isTurnOff })) {
+    return tryFuzzyPlan();
+  }
 
   if (!(await checkGate())) return null;
 

@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ACTIVE_TASK_FOLLOW_WINDOW_MS,
+  FAR_VOICE_RMS,
   OTHERS_PRESENT_TIMEOUT, OWNER_THRESHOLD,
   SHORT_FOLLOW_FLOOR, SHORT_FOLLOW_MAX, SHORT_FOLLOW_WINDOW,
-  provesOthersPresent, shortFollowOk,
+  activeTaskOwnerFollowOk, provesOthersPresent, shortFollowOk,
 } from "./voiceIn";
 
 const NOW = 1_700_000_000_000;
@@ -57,4 +59,26 @@ test("★ 跟随的三个条件缺一不可（抽常量时不许改行为）", (
 
 test("★ 超时是 90 秒，跟访客超时同一个尺度", () => {
   assert.equal(OTHERS_PRESENT_TIMEOUT, 90000);
+});
+
+test("🎯 2026-12-31 回归：主人刚下发操控任务 27s 后短句临近声纹门槛（0.285）不误判成陌生人拉进群聊", () => {
+  const base = {
+    ownerSim: 0.285,
+    ownerThreshold: OWNER_THRESHOLD,
+    samplesLen: sec(2.01),
+    peakRms: 0.111,
+    lastOwnerAt: NOW - 27_000,
+    othersPresentUntil: 0,
+    cameraOthersPresent: false,
+    now: NOW,
+    hasActiveGuiOrCommand: true,
+  };
+  assert.equal(activeTaskOwnerFollowOk(base), true, "单人桌前刚执行 GUI 任务 27s 后的临近门槛短指令仍应算主人");
+  assert.equal(activeTaskOwnerFollowOk({ ...base, ownerSim: 0.18 }), false, "真陌生人低相似度绝不放行");
+  assert.equal(activeTaskOwnerFollowOk({ ...base, othersPresentUntil: NOW + 10_000 }), false, "多人态期间绝不放行");
+  assert.equal(activeTaskOwnerFollowOk({ ...base, cameraOthersPresent: true }), false, "摄像头看到旁人时绝不放行");
+  assert.equal(activeTaskOwnerFollowOk({ ...base, samplesLen: sec(2.6) }), false, "长句不走跟随豁免，避免与 provesOthersPresent 冲突");
+  assert.equal(activeTaskOwnerFollowOk({ ...base, peakRms: FAR_VOICE_RMS - 0.005 }), false, "远场/轻声绝不放行");
+  assert.equal(activeTaskOwnerFollowOk({ ...base, hasActiveGuiOrCommand: false }), false, "非操控态普通闲聊不放宽");
+  assert.equal(activeTaskOwnerFollowOk({ ...base, lastOwnerAt: NOW - ACTIVE_TASK_FOLLOW_WINDOW_MS }), false, "超过 60 秒窗口失效");
 });

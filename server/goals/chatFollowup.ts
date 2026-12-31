@@ -970,6 +970,21 @@ export function parseFollowups(
     if (state === "done" && quotedFile && deliverableMismatch(item.what, quotedFile, ownerComp)) continue;
     if (state === "done" && isGroupSource(from) && !validGroupDoneQuote(quote, points, aliases, item, before)) continue;
     if (state === "done" && isGroupSource(from) && !validBareOneDone(quote, points, before)) continue;
+    if (
+      state === "done"
+      && item.kind === "todo"
+      && /(?:发了语音[：:]|\[语音\s*\d+\s*秒\])/.test(quote)
+    ) {
+      const voiceSpoken = quote
+        .replace(/^.*?(?:说的是[：:]\s*[「"']?)/, "")
+        .replace(/[」"']\s*$/, "")
+        .trim();
+      const dueMs = item.dueAt ? Date.parse(item.dueAt) : Number.NaN;
+      const beforeDue = Number.isFinite(dueMs) && saidAt < dueMs - 5 * 60_000;
+      const isExamOrSubmit = /(?:考试|当堂测试|随堂测验|结课测试|笔试|机考|答辩|邮箱|提交|上交|交卷)/.test(`${item.what} ${item.originNote ?? ""}`);
+      const hasExplicitVoiceDone = /(?:交(?:完|好|上|上去|过去)?了|已(?:经)?(?:交|提交|考完|测完|发完|做完|写完|搞定|完成|结束)|提交(?:完|好|成功)?了|发(?:过去|邮箱|群里|完了|好了)|考完了|测完了|写完了|做完了|弄完了|搞定了|结束了|交卷了|传上去了|上传了)/.test(voiceSpoken);
+      if ((beforeDue || isExamOrSubmit) && !hasExplicitVoiceDone) continue;
+    }
     if (state === "done" && item.crossChat) {
       const index = points.findIndex(line => sq(line).startsWith(sq(quote)));
       const at = pointTimes?.[index] ?? saidAt;

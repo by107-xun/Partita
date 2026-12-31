@@ -51,6 +51,9 @@ test("🛡 即时让桌宠操控浏览器/工具的指令绝不误抽成主人�
   assert.equal(isImmediatePetToolCommand("你帮我用playwright开一个浏览器然后打开某网页"), true);
   assert.equal(isImmediatePetToolCommand("看一下现在playwright的界面，帮我读一下内容"), true);
   assert.equal(isImmediatePetToolCommand("帮我打开浏览器查一下资料"), true);
+  assert.equal(isImmediatePetToolCommand("帮我打开那个任务栏里边那个地产客户的。"), true);
+  assert.equal(isImmediatePetToolCommand("把把网易云的那个界面关掉。"), true);
+  assert.equal(isImmediatePetToolCommand("点一下第一个直播间。"), true);
   assert.equal(isImmediatePetToolCommand("帮我记一下明天上午九点开会"), false);
   assert.equal(isImmediatePetToolCommand("提醒我今晚八点打开网页交材料"), false);
   assert.equal(isImmediatePetToolCommand("明天下午三点帮我查一下成绩"), false);

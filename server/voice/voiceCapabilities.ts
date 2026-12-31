@@ -81,7 +81,7 @@ export type VoiceCapabilityIntent =
   | { kind: "pc_volume"; op: "get" | "set" | "delta" | "mute" | "unmute"; value?: number; mutating: boolean; label: string }
   | { kind: "pc_brightness"; op: "get" | "set" | "delta"; value?: number; mutating: boolean; label: string }
   | { kind: "pc_media"; action: PcDeckAction; mutating: true; label: string }
-  | { kind: "pc_window"; action: PcWindowAction; target?: string; mutating: true; label: string }
+  | { kind: "pc_window"; action: PcWindowAction; target?: string; fallbackForeground?: boolean; mutating: true; label: string }
   | { kind: "pc_open"; target: OpenTarget; mutating: true; label: string }
   | { kind: "skydive_fast_gui"; goal: string; mode?: "do" | "show"; target?: "desktop" | "phone"; mutating: true; label: string };
 
@@ -344,7 +344,9 @@ export function parseVoiceCapabilityIntent(
     }
   }
 
-  const isPetWindowSelf = /(?:你|桌宠|形象|立绘|模型)/.test(t);
+  const isPetWindowSelf = /(?:你|桌宠|形象|立绘|模型|一直听|隐私|实时答题|随身|语音|播报)/.test(t);
+  const isSmartHomeCloseTarget = /(?:台灯|桌灯|床头灯|吸顶灯|氛围灯|灯带|开关|插座|插排|充电站|空调|风扇|加湿器|净化器|副屏|平板|灯)/.test(t);
+  const isInPageCloseTarget = /(?:弹窗|广告|提示框|标签页|标签|弹幕|评论|通知)/.test(t);
   if (!isPetWindowSelf && t.length <= 28) {
     if (/^(?:请|麻烦)?(?:帮我|给我)?(?:把)?(?:当前|这个)?窗口最小化[。！!吧呀]*$|^(?:请|麻烦)?(?:帮我)?最小化(?:当前|这个)?窗口[。！!吧呀]*$/.test(t)) {
       return { kind: "pc_window", action: "minimize", mutating: true, label: "最小化当前窗口" };
@@ -373,12 +375,36 @@ export function parseVoiceCapabilityIntent(
       }
     }
   }
+  if (!isPetWindowSelf && !isSmartHomeCloseTarget && !isInPageCloseTarget && t.length <= 44) {
+    const CLOSE_APP_TOKEN = "(?:微信|QQ|浏览器|谷歌浏览器|Chrome|Edge|网易云(?:音乐)?|QQ音乐|飞书|钉钉|B站投稿|哔哩哔哩投稿|B站|哔哩哔哩|投稿(?:快捷方式)?|VS\\s?Code|代码编辑器|终端|命令行|PowerShell|资源管理器|Word|Excel|PPT|WPS|记事本|Steam)";
+    const closeNamedRe1 = new RegExp(`^(?:请|麻烦|现在|先|呃[，,\\s]*)?(?:帮我|给我)?把+(?:那个|这个)?\\s*(${CLOSE_APP_TOKEN})(?:的)?(?:那个|这个)?(?:窗口|界面|客户端|页面|软件|应用|店面)?(?:给|把它)?(?:关掉|关闭|关了|关一下|叉掉|退掉)[吧呀啊呢。！!]*$`, "i");
+    const closeNamedRe2 = new RegExp(`^(?:请|麻烦|现在|先|呃[，,\\s]*)?(?:帮我|给我)?(?:关掉|关闭|关一下|叉掉|退掉)(?:一下)?(?:那个|这个)?\\s*(${CLOSE_APP_TOKEN})(?:的)?(?:那个|这个)?(?:窗口|界面|客户端|页面|软件|应用|店面)?[吧呀啊呢。！!]*$`, "i");
+    const closeNamedM = closeNamedRe1.exec(t) ?? closeNamedRe2.exec(t);
+    if (closeNamedM) {
+      const target = closeNamedM[1].trim();
+      return { kind: "pc_window", action: "close", target, mutating: true, label: `关闭「${target}」窗口` };
+    }
+    const hasFrontCue = /(?:最前面|最上面|当前|前面这个|现在这个|这个最前面)/.test(t);
+    const hasWinNoun = /(?:窗口|界面|页面|软件|应用|店面)/.test(t);
+    const hasCloseAct = /(?:关掉|关闭|关了|关一下|叉掉|退掉)/.test(t);
+    if (hasFrontCue && hasWinNoun && hasCloseAct) {
+      const hintM = new RegExp(`(${CLOSE_APP_TOKEN})`, "i").exec(t);
+      const target = hintM?.[1]?.trim();
+      return {
+        kind: "pc_window",
+        action: "close",
+        ...(target ? { target, fallbackForeground: true } : {}),
+        mutating: true,
+        label: target ? `关闭最前面的「${target}」窗口` : "关闭当前最前面的窗口",
+      };
+    }
+  }
 
-  const pureOpenM = /^(?:请|麻烦)?(?:帮我|给我)?(?:直接)?(?:打开|启动|开一下)(?:一下)?\s*([^\s，,。！!？?]{2,24})[。！!吧呀]*$/.exec(t);
+  const pureOpenM = /^(?:请|麻烦|现在|先|呃[，,\s]*)?(?:帮我|给我)?(?:直接)?(?:打开|启动|开一下)(?:一下)?\s*(?:(?:那个|这个)?(?:任务栏|桌面|托盘|底栏|下面|底下)(?:里面|里边|上面|上边|里|上)?(?:的)?\s*)?(?:那个|这个)?\s*([^\s，,。！!？?]{2,28})[。！!吧呀]*$/.exec(t);
   if (pureOpenM && !looksLikeCoopGameLaunchForPlay(t)) {
     const rawTarget = pureOpenM[1].trim();
-    const internalOrSys = /(?:控制台|隐私|副屏|待办|记忆|人物|星图|星空|复盘|课表|设置|智能家居|摄像头|隔空手势|随身吐槽|实时答题|直播|控制面板|任务管理器|设备管理器|注册表|系统设置|电脑设置|蓝牙|网络|声音设置|显示设置|存储设置|截图工具|计算器|画图|资源管理器|台灯|灯|空调|风扇)/.test(rawTarget);
-    const hasGuiOrFollowup = /(?:页面|网页版|屏幕上|按钮|弹窗|链接|标签页|然后|再去|并且|顺便|搜(?:一下)?|点开|点击|里面的|里的|上的)/.test(rawTarget);
+    const internalOrSys = /(?:控制台|隐私|副屏|待办|记忆|人物|星图|星空|复盘|课表|设置|智能家居|摄像头|隔空手势|随身吐槽|实时答题|直播间|直播|控制面板|任务管理器|设备管理器|注册表|系统设置|电脑设置|蓝牙|网络|声音设置|显示设置|存储设置|截图工具|计算器|画图|资源管理器|台灯|桌灯|床头灯|灯|空调|风扇|插座|充电站)/.test(rawTarget);
+    const hasGuiOrFollowup = /(?:页面|网页版|屏幕上|按钮|弹窗|链接|标签页|直播间|视频|第一|第二|左上角|右上角|左下角|右下角|然后|再去|并且|顺便|搜(?:一下)?|点开|点击|里面的|里的|上的)/.test(rawTarget);
     if (!internalOrSys && !hasGuiOrFollowup) {
       const resolver = opts?.resolveOpen ?? resolveOpenTarget;
       const resolved = resolver(rawTarget);
@@ -1137,17 +1163,31 @@ export async function executeVoiceCapabilityIntent(
     }
 
     case "pc_window": {
-      const r = await controlWindowsWindow({ action: intent.action, target: intent.target });
+      const r = await controlWindowsWindow({
+        action: intent.action,
+        target: intent.target,
+        fallbackForeground: intent.fallbackForeground,
+      });
       return {
         handled: true,
         systemNote: r.ok
           ? `（系统：已通过本机窗口接口即时完成——${r.detail}。简短自然应一声就行。）`
-          : `（系统：窗口切换未命中（${r.detail}），如实简短告诉用户。）`,
+          : `（系统：窗口操作未命中（${r.detail}），如实简短告诉用户。）`,
         fastAck: r.ok ? `好嘞，${r.detail}。` : `${r.detail}。`,
       };
     }
 
     case "pc_open": {
+      if (intent.target.kind === "app" && process.platform === "win32") {
+        const focused = await controlWindowsWindow({ action: "focus", target: intent.target.name }).catch(() => null);
+        if (focused?.ok) {
+          return {
+            handled: true,
+            systemNote: `（系统：应用「${intent.target.name}」已在运行，已通过本机窗口接口瞬间切到前台——${focused.detail}。简短自然应一声“切过来啦~”即可。）`,
+            fastAck: `把「${intent.target.name}」切出来啦~`,
+          };
+        }
+      }
       const r = launchOpenTargetFast(intent.target);
       return {
         handled: true,

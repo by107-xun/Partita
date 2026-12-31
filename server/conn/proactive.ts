@@ -441,8 +441,9 @@ export function makeProactive(ctx: { socket: WebSocket; chat: ChatBox; queueUser
         model: CHAT_MODEL, temperature: 0.7, max_tokens: 90,
         messages: [{ role: "system", content: roundupBrief(picked, now) }],
       });
-      const text = (r.choices?.[0]?.message?.content ?? "").trim().replace(/^["「『]+|["」』]+$/g, "");
-      if (!text || text.length > 60) return;
+      const text = (r.choices?.[0]?.message?.content ?? "").trim().replace(/^["「『(（]+|["」』)）]+$/g, "").trim();
+      const meaningfulChars = (text.match(/[\u4e00-\u9fffA-Za-z0-9]/g) ?? []).length;
+      if (!text || text.length < 6 || text.length > 60 || meaningfulChars < 4) return;
       for (const t of picked) markAsked(t.id);
       broadcastTodos();
       console.log(`[待办·汇总] 闲着，把 ${picked.length} 条没时间点的凑一块儿飘了个气泡：${text}`);

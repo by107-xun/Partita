@@ -295,4 +295,77 @@ test("scheduleConflicts ignores in-class activities of the same course (class su
   assert.equal(isCompetingScheduleTodo("确定回家车票后告知班长"), false);
   assert.equal(isCompetingScheduleTodo("12.29公共政策导论18组汇报：负责第二章上台"), true);
   assert.equal(isCompetingScheduleTodo("去B311帮忙监考"), true);
+  assert.equal(isCompetingScheduleTodo("完成综合作业答题（截止时间：12月28日20:00）"), false);
+});
+
+test("homeSafety ignores desk_screen & charging station switches, and subscriptionGuard parses product name after 【品牌】", () => {
+  const now = atTime("2026-12-31T10:00");
+  const baseSignals = {
+    now,
+    tz: TZ,
+    privacyOn: false,
+    busyOrQuiet: false,
+    sleeping: false,
+    homeState: "away" as const,
+    awayMinutes: 18,
+    weather: null,
+    readyParcelsCount: 0,
+    readyParcelsPreview: [],
+    activeHomeDevices: [
+      { deviceKey: "desk_screen", alias: "桌面副屏", domain: "switch" },
+      { deviceKey: "switch.charging_hub", alias: "桌面充电站", domain: "switch" },
+    ],
+    lastSleepMin: null,
+    stressLevel: null,
+    hrAbovePersonalHigh: false,
+    wristTempElevated: false,
+    phoneBatteryPct: null,
+    watchBatteryPct: null,
+    chargingAtDesk: false,
+    wishes: [],
+    recurring: [],
+    socialMilestones: [],
+  };
+  const prefs = {
+    enabled: true,
+    dailyNudgeCap: 5,
+    quietStartHour: 23,
+    quietEndHour: 7,
+    domains: {
+      culturalFestivals: false,
+      weatherCare: false,
+      homeSafety: true,
+      errandBundle: false,
+      bodyRhythm: false,
+      socialCare: false,
+      lifeWishlist: false,
+      scheduleConflicts: false,
+      tripPrep: false,
+      subscriptionGuard: true,
+      goalPlans: false,
+    },
+  };
+  const runtime = { dayKey: "2026-12-31", nudgedToday: 0, nudgedCardIds: {}, dismissedIds: {}, domainLastNudgeAt: {}, domainDismissStreak: {} };
+  const resNoLight = evaluateLifeAutonomy(baseSignals, prefs, runtime);
+  assert.equal(resNoLight.cards.some((c) => c.domain === "homeSafety"), false, "仅桌面副屏与充电站开着时不应报离家巡检");
+
+  const resWithLight = evaluateLifeAutonomy(
+    { ...baseSignals, activeHomeDevices: [...baseSignals.activeHomeDevices, { deviceKey: "light.living", alias: "客厅吸顶灯", domain: "light" }] },
+    prefs,
+    runtime,
+  );
+  const homeCard = resWithLight.cards.find((c) => c.domain === "homeSafety");
+  assert.ok(homeCard);
+  assert.match(homeCard!.title, /客厅吸顶灯/);
+  assert.doesNotMatch(homeCard!.title, /桌面副屏|充电站/);
+
+  const subs = extractSubscriptionAlerts([
+    {
+      at: now - 3600_000,
+      source: "信息",
+      text: "信息的通知：10684：【网易】网易UU远程：你的连续包月卡即将到期，系统将于2027-01-05自动扣费24.00元。",
+    },
+  ], now);
+  assert.equal(subs.length, 1);
+  assert.equal(subs[0].service, "网易UU远程", "应提取具体产品名而非泛品牌「网易」");
 });

@@ -442,7 +442,14 @@ export function dropUnsaidTitleTime(title: string, lines: readonly string[]): st
     out = out.replace(raw, keep);
   }
   if (out === title) return title;
-  return out.replace(/[（(]\s*[）)]/g, "").replace(/^[\s，,、：:]+|[\s，,、：:]+$/g, "").replace(/\s{2,}/g, " ") || title;
+  return out
+    .replace(/[（(]\s*[-–—~～至]?\s*[）)]/g, "")
+    .replace(/([，,、：:；;\s])\s*[-–—~～至]+\s*(?=[，,、：:；;\s]|[\u4e00-\u9fff]|$)/g, "$1")
+    .replace(/^\s*[-–—~～至]+\s*|\s*[-–—~～至]+\s*$/g, "")
+    .replace(/^[\s，,、：:]+|[\s，,、：:]+$/g, "")
+    .replace(/[，,]{2,}/g, "，")
+    .replace(/\s{2,}/g, " ")
+    .trim() || title;
 }
 
 const SHIFT_RE = /(往后推|往后挪|往后延|向后推|推迟|推后|延迟|延后|顺延|提前|往前挪|往前提)\s*了?\s*([0-9]+(?:\.[0-9]+)?|半|[零一两二三四五六七八九十]{1,3})\s*(个半|个)?\s*(H|h|小时|钟头|分钟|min|分)/;

@@ -1596,3 +1596,40 @@ test("🎤 上台汇报/答辩口语结项与末尾对比未来日程从句剥�
     "未来日程绝不能被「讲完了」提前销账",
   );
 });
+
+test("🛡️ 考前/提交类待办不被无完成动词的语音吐槽误销账（但明确说「刚考完交卷了」照常销账）", () => {
+  const AT = Date.parse("2026-12-30T14:51:00+08:00");
+  const examTodo: FollowItem = {
+    ref: 1,
+    kind: "todo",
+    id: 206,
+    what: "应用统计分析1班当堂测试结课（带电脑，教学楼D楼D501）",
+    quote: "请于考试结束前将 word 以附件形式发送至邮箱",
+    originNote: "请于考试结束前将 word 以附件形式发送至邮箱",
+    hasDue: true,
+    dueAt: "2026-12-30T15:10:00+08:00",
+    createdAt: Date.parse("2026-12-23T15:31:00+08:00"),
+  };
+  const rantVoice = "我（主人自己） 发了语音：[语音 14 秒] 说的是：「我我就是争进AI里了，然后我发现AI大人写的东西没有个十分钟」";
+  const blocked = parseFollowups(
+    JSON.stringify({ followups: [{ ref: 1, state: "done", quote: rantVoice }] }),
+    [rantVoice],
+    [examTodo],
+    AT,
+    AT,
+    "微信群「学习交流群」",
+  );
+  assert.equal(blocked.length, 0, "未含完成/交卷动词的语音吐槽不得提前销账考试待办");
+
+  const doneVoice = "我（主人自己） 发了语音：[语音 6 秒] 说的是：「刚考完把报告发邮箱交卷了」";
+  const allowed = parseFollowups(
+    JSON.stringify({ followups: [{ ref: 1, state: "done", quote: doneVoice }] }),
+    [doneVoice],
+    [examTodo],
+    AT,
+    AT,
+    "微信群「学习交流群」",
+  );
+  assert.equal(allowed.length, 1);
+  assert.equal(allowed[0].state, "done");
+});

@@ -206,6 +206,31 @@ const DECK_WORKER_SCRIPT = [
   "    [DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder sb, int max);",
   "    [DllImport(\"user32.dll\")] private static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);",
   "    [DllImport(\"user32.dll\")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);",
+  "    [DllImport(\"user32.dll\")] private static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);",
+  "    private const uint WM_CLOSE = 0x0010;",
+  "    private static bool IsShellClass(string cls) {",
+  "      return cls == \"Progman\" || cls == \"WorkerW\" || cls == \"Shell_TrayWnd\" || cls == \"NotifyIconOverflowWindow\";",
+  "    }",
+  "    private static string GetProcName(IntPtr h) {",
+  "      try {",
+  "        uint pid; GetWindowThreadProcessId(h, out pid);",
+  "        return (Process.GetProcessById((int)pid).ProcessName ?? \"\").ToLowerInvariant();",
+  "      } catch { return \"\"; }",
+  "    }",
+  "    private static bool IsProtectedSelf(IntPtr h, string title) {",
+  "      string proc = GetProcName(h);",
+  "      string tl = (title ?? \"\").ToLowerInvariant();",
+  "      if (proc == \"partita\" || proc.Contains(\"partita\")) return true;",
+  "      if (proc == \"electron\" && tl.Contains(\"partita\")) return true;",
+  "      return false;",
+  "    }",
+  "    private static bool HasUnexpectedAuxTitle(string titleLower, string queryLower) {",
+  "      string[] aux = new[] { \"投稿\", \"直播姬\" };",
+  "      foreach (var k in aux) {",
+  "        if (titleLower.Contains(k) && !queryLower.Contains(k)) return true;",
+  "      }",
+  "      return false;",
+  "    }",
   "    private static string Esc(string s) {",
   "      if (string.IsNullOrEmpty(s)) return \"\";",
   "      return s.Replace(\"\\\\\", \"\\\\\\\\\").Replace(\"\\\"\", \"\\\\\\\"\").Replace(\"\\r\", \" \").Replace(\"\\n\", \" \");",
@@ -263,9 +288,21 @@ const DECK_WORKER_SCRIPT = [
   "        ShowWindow(fg, cmd);",
   "        return \"{\\\"ok\\\":true,\\\"action\\\":\\\"\" + action + \"\\\",\\\"title\\\":\\\"\" + Esc(title) + \"\\\"}\";",
   "      }",
-  "      if (action == \"focus\") {",
+  "      if (action == \"focus\" || action == \"close\") {",
+  "        if (action == \"close\" && string.IsNullOrWhiteSpace(query)) {",
+  "          IntPtr fg = GetForegroundWindow();",
+  "          if (fg == IntPtr.Zero) return \"{\\\"ok\\\":false,\\\"error\\\":\\\"no_foreground_window\\\"}\";",
+  "          string cls = GetCls(fg);",
+  "          if (IsShellClass(cls)) return \"{\\\"ok\\\":false,\\\"error\\\":\\\"desktop_shell\\\"}\";",
+  "          string title = GetTitle(fg);",
+  "          if (IsProtectedSelf(fg, title)) return \"{\\\"ok\\\":false,\\\"error\\\":\\\"protected_window\\\"}\";",
+  "          PostMessage(fg, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);",
+  "          return \"{\\\"ok\\\":true,\\\"action\\\":\\\"close\\\",\\\"title\\\":\\\"\" + Esc(title) + \"\\\",\\\"proc\\\":\\\"\" + Esc(GetProcName(fg)) + \"\\\"}\";",
+  "        }",
   "        if (string.IsNullOrWhiteSpace(query)) return \"{\\\"ok\\\":false,\\\"error\\\":\\\"empty_query\\\"}\";",
-  "        string[] keys = ExpandAliases(query.Trim());",
+  "        string qTrim = query.Trim();",
+  "        string qLower = qTrim.ToLowerInvariant();",
+  "        string[] keys = ExpandAliases(qTrim);",
   "        IntPtr best = IntPtr.Zero;",
   "        string bestTitle = \"\";",
   "        string bestProc = \"\";",
@@ -275,13 +312,11 @@ const DECK_WORKER_SCRIPT = [
   "          string t = GetTitle(h);",
   "          if (string.IsNullOrEmpty(t)) return true;",
   "          string cls = GetCls(h);",
-  "          if (cls == \"Progman\" || cls == \"WorkerW\" || cls == \"Shell_TrayWnd\") return true;",
-  "          string proc = \"\";",
-  "          try {",
-  "            uint pid; GetWindowThreadProcessId(h, out pid);",
-  "            proc = (Process.GetProcessById((int)pid).ProcessName ?? \"\").ToLowerInvariant();",
-  "          } catch {}",
+  "          if (IsShellClass(cls)) return true;",
+  "          if (action == \"close\" && IsProtectedSelf(h, t)) return true;",
+  "          string proc = GetProcName(h);",
   "          string tl = t.ToLowerInvariant();",
+  "          if (HasUnexpectedAuxTitle(tl, qLower)) return true;",
   "          int score = 0;",
   "          foreach (var k in keys) {",
   "            if (proc == k) score = Math.Max(score, 100);",
@@ -293,6 +328,10 @@ const DECK_WORKER_SCRIPT = [
   "          return true;",
   "        }, IntPtr.Zero);",
   "        if (best == IntPtr.Zero) return \"{\\\"ok\\\":false,\\\"error\\\":\\\"window_not_found\\\"}\";",
+  "        if (action == \"close\") {",
+  "          PostMessage(best, WM_CLOSE, IntPtr.Zero, IntPtr.Zero);",
+  "          return \"{\\\"ok\\\":true,\\\"action\\\":\\\"close\\\",\\\"title\\\":\\\"\" + Esc(bestTitle) + \"\\\",\\\"proc\\\":\\\"\" + Esc(bestProc) + \"\\\"}\";",
+  "        }",
   "        if (IsIconic(best)) ShowWindow(best, 9);",
   "        PartitaDeckVk.keybd_event(0x12, 0, 0, 0);",
   "        PartitaDeckVk.keybd_event(0x12, 0, 2, 0);",
@@ -699,7 +738,7 @@ export async function adjustWindowsBrightness(opts: {
   }
 }
 
-export type PcWindowAction = "minimize" | "maximize" | "restore" | "snap_left" | "snap_right" | "switch_prev" | "focus";
+export type PcWindowAction = "minimize" | "maximize" | "restore" | "snap_left" | "snap_right" | "switch_prev" | "focus" | "close";
 
 export interface WindowsWindowResult {
   ok: boolean;
@@ -710,6 +749,7 @@ export interface WindowsWindowResult {
 export async function controlWindowsWindow(opts: {
   action: PcWindowAction;
   target?: string;
+  fallbackForeground?: boolean;
 }): Promise<WindowsWindowResult> {
   if (process.platform !== "win32") {
     return { ok: false, detail: "当前非 Windows 系统，暂不支持本机窗口控制" };
@@ -719,11 +759,17 @@ export async function controlWindowsWindow(opts: {
     const raw = await callDeckWorker(`WIN|{id}|${opts.action}|${qB64}`, 3_000);
     const j = JSON.parse(raw) as { ok?: boolean; title?: string; error?: string };
     if (!j.ok) {
+      if (j.error === "window_not_found" && opts.action === "close" && opts.target && opts.fallbackForeground) {
+        return controlWindowsWindow({ action: "close" });
+      }
       if (j.error === "window_not_found") {
         return { ok: false, detail: `当前没找到已打开的「${opts.target || "目标"}」窗口` };
       }
       if (j.error === "desktop_shell") {
         return { ok: false, detail: "当前焦点已经在桌面或任务栏上，没有可操作的应用窗口" };
+      }
+      if (j.error === "protected_window") {
+        return { ok: false, detail: "当前最前面是 Partita 自身窗口，已跳过直接关闭" };
       }
       return { ok: false, detail: `窗口操作未生效（${j.error || "未知原因"}）` };
     }
@@ -735,6 +781,7 @@ export async function controlWindowsWindow(opts: {
       snap_right: "已将当前窗口靠右分屏",
       switch_prev: "已切回上一个窗口",
       focus: j.title ? `已切换到窗口「${j.title.slice(0, 28)}」` : `已切换到「${opts.target || "目标窗口"}」`,
+      close: j.title ? `已关闭窗口「${j.title.slice(0, 28)}」` : (opts.target ? `已关闭「${opts.target}」窗口` : "已关闭当前窗口"),
     };
     return { ok: true, title: j.title, detail: labelMap[opts.action] };
   } catch (e) {

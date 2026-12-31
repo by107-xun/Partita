@@ -45,7 +45,7 @@ const extractTodo = makeTodoExtractor(pickerWithCloud, judgeChat, nowString, () 
 
 export function turnTouchedSomething(): boolean { return didTouchAnything(); }
 
-const PET_IMMEDIATE_TOOL_CMD_RE = /(?:你|请)?(?:帮我|给我|替我|去|直接)?(?:用\s*playwright|用浏览器|开一个?浏览器|打开(?:浏览器|网页|网站|链接|应用|软件|桌面)|看一下(?:现在|当前|那个)?(?:playwright|浏览器|屏幕|界面|页面)|在\s*playwright\s*(?:浏览器)?里?(?:找|看|读)|读一下(?:这个|当前|那个)?(?:网页|页面)|帮我(?:搜|查|截屏|截图|调亮|调暗|开灯|关灯|暂停|停下))/i;
+const PET_IMMEDIATE_TOOL_CMD_RE = /(?:你|请)?(?:帮我|给我|替我|去|直接)?(?:用\s*playwright|用浏览器|开一个?浏览器|打开.{0,14}(?:浏览器|网页|网站|链接|应用|软件|桌面|任务栏|客户端|窗口|界面|直播间)|(?:点一下|点击|点开|开一下|关掉|关闭|关了|最小化|最大化|切到).{0,14}(?:任务栏|窗口|界面|客户端|直播间|直播|弹窗|标签页|按钮|屏幕|屏目|投稿)|把.{0,18}(?:任务栏|窗口|界面|客户端|直播间|直播|弹窗|标签页|按钮|屏幕|屏目|投稿|网易云|B站|哔哩哔哩).{0,8}(?:关掉|关闭|关了|关一下|打开|最小化|最大化|点掉|叉掉)|看一下(?:现在|当前|那个)?(?:playwright|浏览器|屏幕|界面|页面)|在\s*playwright\s*(?:浏览器)?里?(?:找|看|读)|读一下(?:这个|当前|那个)?(?:网页|页面)|帮我(?:搜|查|截屏|截图|调亮|调暗|开灯|关灯|暂停|停下))/i;
 const FUTURE_TIME_CUE_RE = /明天|后天|大后天|下周|下个月|周[一二三四五六日天]|星期[一二三四五六日天]|今晚|明早|明晚|\d{1,2}月\d{1,2}[日号]|\d{1,2}\s*点(?:半|\d{1,2}分)?|\d{1,2}:\d{2}/;
 
 export function isImmediatePetToolCommand(text: string): boolean {
@@ -396,14 +396,14 @@ mode 要领域中立，不要因为例子里有游戏/比赛就把系统理解�
     }).catch(() => {  });
   }
 
-  async function learnFromOwner(userText: string, reply = "", opts?: { ambientVoice?: boolean }) {
+  async function learnFromOwner(userText: string, reply = "", opts?: { ambientVoice?: boolean; skipTodo?: boolean }) {
     const said = userText.replace(/\s+/g, " ").trim().slice(0, 40);
     const retracted = isDirectTodoRetraction(userText) && retractRecentTodo(said);
     if (/忘|别记|不要记|不用记|删|去掉|抹掉|撤销/.test(userText)) {
       const deleted = await forgetMemory(userText);
       if (deleted || retracted) return;
     }
-    if (!retracted) maybeRecordTodo(userText, opts);
+    if (!retracted && (!opts?.skipTodo || askedToRemember(userText))) maybeRecordTodo(userText, opts);
     maybeGuessOwnerIntent();
     await extractMemory(userText, reply);
   }

@@ -96,7 +96,7 @@ export async function keepNewChatPicks<P extends ChatPick>(
     const { dueAt, dayOnly, clock } = pick;
     const guess = (pick as { guess?: string }).guess;
     const time = dueAt ? { dueAt, dayOnly: !!dayOnly } : guess ? { dueAt: guess, guessed: true } : {};
-    const mergedOk = mergeIntoTodo(id, { note: `微信原话（${source}，${hm(pick.atMs)}）：${pick.quote}${guess ? GUESSED_NEXT_DAY : ""}`, ...time, clock, quote: pick.quote, upgradeWhat: pick.what }, `跟「${source}」里新说的「${pick.what.slice(0, 24)}」是同一件事`);
+    const mergedOk = mergeIntoTodo(id, { note: `微信原话（${source}，${hm(pick.atMs)}）：${pick.quote}${guess ? GUESSED_NEXT_DAY : ""}`, ...time, clock, quote: pick.quote, upgradeWhat: pick.what, evidenceAt: pick.atMs }, `跟「${source}」里新说的「${pick.what.slice(0, 24)}」是同一件事`);
     if (mergedOk) {
       void import("./observed/eventCards").then(({ scheduleCardRefineSoon }) => scheduleCardRefineSoon()).catch(() => {});
     }
@@ -166,6 +166,7 @@ export async function reconcilePendingMailOffers(
             note: `邮件原话（${o.source}，${hm(it.atMs)}）：${it.text}`,
             ...(it.dueAt ? { dueAt: it.dueAt } : {}),
             quote: it.text,
+            evidenceAt: it.atMs,
           },
           `跟邮件「${it.title.slice(0, 24)}」是同一件事`,
         );

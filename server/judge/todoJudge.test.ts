@@ -780,3 +780,15 @@ test("🍽 餐点时段词（早饭/午饭/晚饭）与默认09:00待办补齐�
   assert.equal(bjTime(Date.parse(clockOnTodoDay(dayOnlyDue, "晚饭", morning))), "2026-12-17 17:30:00");
   assert.equal(bjTime(Date.parse(clockOnTodoDay(dayOnlyDue, "五点", noon))), "2026-12-17 17:00:00", "下午说「五点后再说」在默认09:00当天消歧为17:00而非已过的05:00");
 });
+
+test("🧹 dropUnsaidTitleTime 剥离未说时段后顺带清理孤立连接符（如 ，- 巡考 → ，巡考）", async () => {
+  const { dropUnsaidTitleTime } = await import("./todoJudge");
+  const res = dropUnsaidTitleTime("1 月 13 日 8:30 到宿舍等候，9:00-11:00 巡考", ["1 月 13 日 8:30 到宿舍等候"]);
+  assert.doesNotMatch(res, /，\s*-/, "剥离未说时段后不得残留孤立连字符");
+  assert.match(res, /8:30 到宿舍等候，巡考/);
+  assert.equal(
+    dropUnsaidTitleTime("1 月 13 日 8:30 去 A-101 巡考", ["1 月 13 日 8:30 去 A-101 巡考"]),
+    "1 月 13 日 8:30 去 A-101 巡考",
+    "教室号 A-101 里的连字符必须保留",
+  );
+});

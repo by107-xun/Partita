@@ -320,6 +320,16 @@ test("🔄 阶段性待办结项后，一直盯转入下一阶段独立续航（
   assert.equal(notified.length, 1);
 });
 
+test("🧹 stopWatchForClosedTodo 立即停掉已结待办盯守，不影响独立续航；pruneWatches 清理旧停用项", async () => {
+  fresh();
+  const { pruneWatches, stopWatchForClosedTodo } = await import("./watch");
+  await watchTick(deps({ openTodos: () => [{ id: 55, what: "周五交报告", dueAt: "" }] }).d, T0);
+  assert.equal(activeWatches().length, 1);
+  assert.equal(stopWatchForClosedTodo(55, "done"), true);
+  assert.equal(activeWatches().length, 0);
+  assert.equal(pruneWatches(T0 + 10 * 86_400_000), 1, "超期且无近期新消息的已停用盯守应自动清理");
+});
+
 test("🔄 待办标题改定或精炼后，一直盯立刻同步标题并淘汰错误关键词，下一轮重算 lookFor 且保留旧进展", async () => {
   fresh();
   const { syncWatchWithTodo } = await import("./watch");

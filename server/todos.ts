@@ -352,6 +352,15 @@ export function lastTaskChangeAt(originNote: string): number {
   return at;
 }
 
+export function lastDueEvidenceAt(originNote: string): number {
+  let at = lastTaskChangeAt(originNote);
+  for (const m of (originNote ?? "").matchAll(/\[(?:时间来源|事件综合更新)\|(\d+)/g)) {
+    const ts = Number(m[1]);
+    if (Number.isFinite(ts) && ts > at) at = ts;
+  }
+  return at;
+}
+
 export function refineTodoFromCard(
   id: number,
   patch: { what: string; dueAt?: string; cardTitle: string; summary: string; quote: string; now?: number },
@@ -425,7 +434,7 @@ export function setTodoTimeFromCard(id: number, dueAt: string, note: string, exp
   } catch (e) { console.error("[待办] 借卡上的时间失败：", e); return false; }
 }
 
-export function mergeIntoTodo(id: number, more: { note: string; dueAt?: string; dayOnly?: boolean; guessed?: boolean; clock?: string; quote?: string; upgradeWhat?: string }, why: string): boolean {
+export function mergeIntoTodo(id: number, more: { note: string; dueAt?: string; dayOnly?: boolean; guessed?: boolean; clock?: string; quote?: string; upgradeWhat?: string; evidenceAt?: number }, why: string): boolean {
   const db = memoryDb();
   if (!db) return false;
   const cur = listTodos(9999).find((t) => t.id === id);
@@ -437,7 +446,14 @@ export function mergeIntoTodo(id: number, more: { note: string; dueAt?: string; 
   if (cur.dueAt && more.clock) candidate = clockOnTodoDay(cur.dueAt, more.clock, Date.now());
   else if (cur.dueAt && more.guessed) candidate = "";
   if (more.clock && candidate && more.quote && keepsAttendanceTime(cur.what, more.quote, cur.dueAt, candidate)) candidate = "";
+  const prevEvidenceAt = lastDueEvidenceAt(cur.originNote);
+  if (cur.dueAt && candidate && more.evidenceAt !== undefined && Number.isFinite(more.evidenceAt) && prevEvidenceAt > 0 && more.evidenceAt < prevEvidenceAt) {
+    candidate = "";
+  }
   const newDue = candidate && candidate !== cur.dueAt && !keepsOldDue(cur.dueAt, candidate, !!more.dayOnly, appDayKey) ? candidate : "";
+  if (newDue && more.evidenceAt !== undefined && Number.isFinite(more.evidenceAt)) {
+    note = clipNote(`${note}\n[时间来源|${more.evidenceAt}]`);
+  }
   try {
     const cleanUpgrade = String(more.upgradeWhat ?? "").trim().slice(0, 60);
     const isMiniPlaceholder = isLightweightMiniProgramTodo(cur.what, cur.originNote) && !isLightweightMiniProgramTodo(cleanUpgrade);

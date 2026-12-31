@@ -236,10 +236,16 @@ test("🔭 旧闻不问模型；一天最多飘几个气泡，多的只进控制
   assert.equal(t.planned(), before);
 
   fresh();
-  const many = topicDeps({ judge: async (r) => (r.system === TOPIC_PLAN_SYSTEM ? JSON.stringify({ topics: [1, 2, 3, 4].map((i) => ({ topic: `话题${i}`, query: `围棋联赛 消息${i}`, why: "看", evidence: ["喜欢下围棋", "每年看围棋联赛", "研究方向是应用统计学", "最近胃"][i - 1] })) }) : JSON.stringify({ picks: [1, 2] })) });
+  let hitSeq = 0;
+  const many = topicDeps({
+    judge: async (r) => (r.system === TOPIC_PLAN_SYSTEM ? JSON.stringify({ topics: [1, 2, 3, 4].map((i) => ({ topic: `话题${i}`, query: `围棋联赛 消息${i}`, why: "看", evidence: ["喜欢下围棋", "每年看围棋联赛", "研究方向是应用统计学", "最近胃"][i - 1] })) }) : JSON.stringify({ picks: [1, 2] })),
+    search: async (q) => {
+      hitSeq++;
+      return [1, 2].map((i) => ({ title: `${q} 新进展${hitSeq}-${i}`, url: `https://a.example.com/q${hitSeq}-n${i}`, snippet: "", site: "甲站", date: "" }));
+    },
+  });
   await noticesTick(many.d, NOW);
   for (let i = 1; i < 4; i++) await noticesTick(many.d, NOW + i * 60_000);
-  many.setHits([1, 2].map((i) => ({ title: `新消息${i}`, url: `https://a.example.com/n${i}`, snippet: "", site: "甲站", date: "" })));
   for (let i = 0; i < 4; i++) await noticesTick(many.d, NOW + 25 * HOUR + i * 60_000);
   assert.equal(many.said.length, 3);
   assert.ok(noticesView().found.length > 3, "控制台比气泡多");
@@ -587,4 +593,41 @@ test("📎 学校公告附件自动解析 + 精准课表交叉匹配（不串班
   });
   await noticesTick(t2.d, NOW + 13 * HOUR);
   assert.match(t2.said[0], /附件命中课表：学术英语写作与翻译7班（1月8日上午9-11点 · B304）/);
+});
+
+test("🧹 校名解析去前缀、URL 归一化防变体刷屏、垃圾标题过滤与相似主题去重", async () => {
+  const { canonicalNoticeUrl, isLowSignalNoticeHit, sameNoticeTopic } = await import("./notices");
+
+  assert.equal(schoolFromFacts(["2026年9月起在南京中国地质大学读研"]), "中国地质大学");
+  assert.equal(schoolFromFacts(["在南京大学读计算机"]), "南京大学");
+  assert.equal(schoolFromFacts(["在南京医科大学读临床医学"]), "南京医科大学");
+
+  assert.equal(
+    canonicalNoticeUrl("https://bbs.example.com/thread/123?rand=262&utm_source=x#1"),
+    canonicalNoticeUrl("https://bbs.example.com:8443/thread/123?rand=777&wpmobileexternal=true#14"),
+  );
+  assert.equal(
+    canonicalNoticeUrl("https://github.com/org/claude-code/blob/eef0ea1234567890/feed.xml"),
+    canonicalNoticeUrl("https://github.com/org/claude-code/blob/abcd1234567890ab/feed.xml"),
+  );
+
+  assert.equal(isLowSignalNoticeHit({ title: "Changelog", url: "https://example.com/changelog" }), true);
+  assert.equal(isLowSignalNoticeHit({ title: "Perplexity", url: "https://example.com/p" }), true);
+  assert.equal(isLowSignalNoticeHit({ title: "claude-code/feed.xml at eef0ea123 - <", url: "https://github.com/a/b/blob/eef0ea123456/feed.xml" }), true);
+  assert.equal(isLowSignalNoticeHit({ title: "Claude Code 2.1 发布：支持多线程任务编排", url: "https://docs.anthropic.com/changelog/2-1" }), false);
+
+  assert.equal(
+    sameNoticeTopic(
+      { topic: "Claude Code", query: "Claude Code 新版本更新" },
+      { topic: "Claude 更新", query: "Claude Code 新版本" },
+    ),
+    true,
+  );
+  assert.equal(
+    sameNoticeTopic(
+      { topic: "无畏契约赛事", query: "无畏契约 最新赛事 赛程" },
+      { topic: "星露谷物语", query: "星露谷物语 新版本更新" },
+    ),
+    false,
+  );
 });

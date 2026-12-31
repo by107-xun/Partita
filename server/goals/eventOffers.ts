@@ -2000,8 +2000,12 @@ export function settleTodoOfferHelp(params: {
   for (let idx = 0; idx < acceptedItems.length; idx++) {
     const it = acceptedItems[idx];
     if (!it.title || isLightweightMiniProgramTodo(it.title, it.quote) || isUnclaimedDivisionPlaceholderTodo(it.title) || isNonDeliverableWorkTodo(it.title, it.quote) || NON_DELEGABLE_TODO_RE.test(it.title)) continue;
-    const explicitFile = INFER_DELIVER_FILE.find(([re]) => re.test(`${it.title} ${it.quote}`))?.[1];
+    const titleWithoutParen = it.title.replace(/[（(][^）)]*[）)]/g, "");
     const classified = classifyDelegableTodo(it.title, it.quote);
+    const explicitFile = classified?.kind === "writing" && /(?:文字版|小论文|书面报告|纸质版报告)/.test(it.title) && !/PPT|演示文稿|幻灯片/i.test(titleWithoutParen)
+      ? "Word"
+      : INFER_DELIVER_FILE.find(([re]) => re.test(`${titleWithoutParen} ${it.quote}`))?.[1]
+        ?? INFER_DELIVER_FILE.find(([re]) => re.test(`${it.title} ${it.quote}`))?.[1];
     const inferredFile = explicitFile ?? classified?.files;
     const pick: ChatTodoPick = {
       what: it.title,

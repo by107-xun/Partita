@@ -62,3 +62,31 @@ test("站点表本身是干净的：网址都是 https，别名不打架", () =>
     }
   }
 });
+
+test("🎯 2026-12-31 回归：B站/客户端别名优先命中正主哔哩哔哩，绝不误开投稿快捷方式或直播姬", () => {
+  const appsWithBili = [
+    ...APPS,
+    { name: "哔哩哔哩", path: "C:\\Menu\\哔哩哔哩.lnk" },
+    { name: "哔哩哔哩直播姬", path: "C:\\Menu\\哔哩哔哩直播姬.lnk" },
+    { name: "bilibili投稿快捷方式", path: "C:\\Menu\\bilibili投稿快捷方式.lnk" },
+  ];
+  assert.deepEqual(resolveOpenTarget("B站", appsWithBili), {
+    kind: "app", name: "哔哩哔哩", target: "C:\\Menu\\哔哩哔哩.lnk",
+  });
+  assert.deepEqual(resolveOpenTarget("B站的客户端", appsWithBili), {
+    kind: "app", name: "哔哩哔哩", target: "C:\\Menu\\哔哩哔哩.lnk",
+  });
+  assert.deepEqual(resolveOpenTarget("bilibili", appsWithBili), {
+    kind: "app", name: "哔哩哔哩", target: "C:\\Menu\\哔哩哔哩.lnk",
+  });
+  assert.equal(resolveOpenTarget("B站网页版", appsWithBili)?.kind, "site");
+  assert.equal(resolveOpenTarget("哔哩哔哩直播姬", appsWithBili)?.name, "哔哩哔哩直播姬");
+  assert.equal(resolveOpenTarget("bilibili投稿快捷方式", appsWithBili)?.name, "bilibili投稿快捷方式");
+
+  const appsOnlyAux = [
+    ...APPS,
+    { name: "bilibili投稿快捷方式", path: "C:\\Menu\\bilibili投稿快捷方式.lnk" },
+  ];
+  assert.equal(resolveOpenTarget("bilibili", appsOnlyAux)?.kind, "site", "未装主客户端时绝不能误拉投稿快捷方式");
+  assert.equal(resolveOpenTarget("B站客户端", appsOnlyAux)?.kind, "site");
+});

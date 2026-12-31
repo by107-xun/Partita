@@ -8,8 +8,10 @@ import { cloudTimeoutMs, finalizeRoute, recognizeCloud } from "../asrCloud";
 import { type HeldSpeech, HOLD_WINDOW_MS, canStitch, decideHold, stitchSpeech, worthHolding } from "../judge/heldSpeech";
 import { predictSmartTurn, smartTurnAvailable } from "../embed";
 import { resolveUrgentStopTarget } from "../voice/intentArbitrator";
-import { ADDRESSED_OPTIONS, ADDRESSED_SYS, type AddressedSceneContext, type AddressedVerdict, BARGE_IN_WINDOW_MS, NOISE_OPTIONS, NOISE_SYS, decideAddressedToMe, decideNoiseGate, detectActiveVoiceChannelApp, groupMediaHush, looksLikePetOnlyCapability, mediaGuard, nearbyConversationGuard, shouldRouteGameSpeechToJudge } from "../judge/listenJudge";
-import { listAdoptedSmartDevices } from "../devices/smartHome";
+import { ADDRESSED_OPTIONS, ADDRESSED_SYS, type AddressedSceneContext, type AddressedVerdict, BARGE_IN_WINDOW_MS, NOISE_OPTIONS, NOISE_SYS, decideAddressedToMe, decideNoiseGate, detectActiveVoiceChannelApp, groupMediaHush, looksLikePetOnlyCapability, mediaGuard, nearbyConversationGuard, shouldBypassGroupSilenceForOwnerCommand, shouldRouteGameSpeechToJudge } from "../judge/listenJudge";
+import { isDeterministicSmartHomeFastCommand, listAdoptedSmartDevices } from "../devices/smartHome";
+import { isMiniSkydiveFastGuiRunning, recentMiniSkydiveJob } from "../devices/miniSkydiveBridge";
+import { parseVoiceCapabilityIntent } from "../voice/voiceCapabilities";
 import { judgeChatFor, logJudgeConfidence } from "../llm";
 import { addPerson, addUtterance, addVoiceprint, loadPeople, touchPerson } from "../people";
 import { archiveFarfieldOwnerSample } from "../phone/shoutMicArchive";
@@ -88,6 +90,8 @@ function answerLike(text: string): boolean {
 export const SHORT_FOLLOW_FLOOR = 0.12;
 export const SHORT_FOLLOW_MAX = 16000 * 2.5;
 export const SHORT_FOLLOW_WINDOW = 15000;
+export const ACTIVE_TASK_FOLLOW_MARGIN = 0.05;
+export const ACTIVE_TASK_FOLLOW_WINDOW_MS = 60_000;
 export const OTHERS_PRESENT_TIMEOUT = 90000;
 
 export const FAR_FIELD_RMS = 0.019;
@@ -111,6 +115,26 @@ export function shortFollowOk(
 ): boolean {
   if (now < othersPresentUntil) return false;
   return ownerSim >= SHORT_FOLLOW_FLOOR && samplesLen < SHORT_FOLLOW_MAX && now - lastOwnerAt < SHORT_FOLLOW_WINDOW;
+}
+
+export function activeTaskOwnerFollowOk(opts: {
+  ownerSim: number;
+  ownerThreshold: number;
+  samplesLen: number;
+  peakRms: number;
+  lastOwnerAt: number;
+  othersPresentUntil: number;
+  cameraOthersPresent: boolean;
+  now: number;
+  hasActiveGuiOrCommand: boolean;
+}): boolean {
+  if (!opts.hasActiveGuiOrCommand) return false;
+  if (opts.now < opts.othersPresentUntil || opts.cameraOthersPresent) return false;
+  if (opts.peakRms < FAR_VOICE_RMS) return false;
+  if (opts.samplesLen >= SHORT_FOLLOW_MAX) return false;
+  const floor = Math.max(SHORT_FOLLOW_FLOOR, opts.ownerThreshold - ACTIVE_TASK_FOLLOW_MARGIN);
+  if (opts.ownerSim < floor) return false;
+  return opts.lastOwnerAt > 0 && opts.now - opts.lastOwnerAt < ACTIVE_TASK_FOLLOW_WINDOW_MS;
 }
 export function isOpenEarsTrigger(t: string): boolean {
   const hasListen = /听听|听一下|听一听|帮我听|给你听|你听|听个|过来听|听这|听听看/.test(t);
@@ -417,7 +441,18 @@ export function makeVoiceIn(ctx: { socket: WebSocket; voice: VoiceBox; chat: Cha
 
     if (voice.groupMode) {
       const noise = decideNoiseGate(judgeChatFor(true), text);
-      const judged = isOwner && waitingAnswer() && answerLike(text) ? "RESPOND" : await groupDecide(text, who, gameQuiet());
+      const ownerDirectCmd = isOwner && shouldBypassGroupSilenceForOwnerCommand({
+        text,
+        petName: chat.currentName,
+        deviceNames: listAdoptedSmartDevices().map((d) => d.alias),
+        hasDirectVoiceCapability: Boolean(parseVoiceCapabilityIntent(text)) || isDeterministicSmartHomeFastCommand(text),
+      });
+      if (ownerDirectCmd) {
+        console.log(`[群聊·直控放行] 主人发出明确桌面/助手指令，直接回应：${text.slice(0, 40)}`);
+      }
+      const judged = isOwner && ((waitingAnswer() && answerLike(text)) || ownerDirectCmd)
+        ? "RESPOND"
+        : await groupDecide(text, who, gameQuiet());
       const media = judged === "BACKCHANNEL" && !isOwner ? mediaNow() : "";
       const decision = groupMediaHush(judged, { isOwner, media });
       if (decision !== judged) console.log(`[群聊·媒体] 判了附和，但${media}、说话的认不出是谁 → 沉默：`, text);
@@ -647,9 +682,47 @@ export function makeVoiceIn(ctx: { socket: WebSocket; voice: VoiceBox; chat: Cha
         onRoomChange?.();
       }
     }
-    const shortFollow = quality.peakRms >= FAR_VOICE_RMS && shortFollowOk(ownerSim, samples.length, voice.lastOwnerAt, voice.othersPresentUntil, Date.now());
-    if (ownerSim >= ownerThr || shortFollow) {
-      if (ownerSim < ownerThr) console.log(`[声纹] 短句声纹不稳(${ownerSim.toFixed(3)})但紧跟主人对话→当主人`);
+    const nowSeg = Date.now();
+    const shortFollow = quality.peakRms >= FAR_VOICE_RMS && shortFollowOk(ownerSim, samples.length, voice.lastOwnerAt, voice.othersPresentUntil, nowSeg);
+    let cachedText: string | undefined;
+    const readTextOnce = () => {
+      if (cachedText === undefined) cachedText = getText();
+      return cachedText;
+    };
+    let activeTaskFollow = false;
+    if (
+      ownerSim < ownerThr
+      && !shortFollow
+      && samples.length < SHORT_FOLLOW_MAX
+      && quality.peakRms >= FAR_VOICE_RMS
+      && ownerSim >= Math.max(SHORT_FOLLOW_FLOOR, ownerThr - ACTIVE_TASK_FOLLOW_MARGIN)
+    ) {
+      const candidateText = readTextOnce();
+      const deviceNames = listAdoptedSmartDevices().map((d) => d.alias);
+      const hasActiveGuiOrCommand =
+        isMiniSkydiveFastGuiRunning()
+        || Boolean(recentMiniSkydiveJob(nowSeg, ACTIVE_TASK_FOLLOW_WINDOW_MS))
+        || Boolean(candidateText && (parseVoiceCapabilityIntent(candidateText) || looksLikePetOnlyCapability(candidateText, deviceNames)));
+      activeTaskFollow = activeTaskOwnerFollowOk({
+        ownerSim,
+        ownerThreshold: ownerThr,
+        samplesLen: samples.length,
+        peakRms: quality.peakRms,
+        lastOwnerAt: voice.lastOwnerAt,
+        othersPresentUntil: voice.othersPresentUntil,
+        cameraOthersPresent: readRoomPresence(nowSeg).cameraOthersPresent,
+        now: nowSeg,
+        hasActiveGuiOrCommand,
+      });
+    }
+    if (ownerSim >= ownerThr || shortFollow || activeTaskFollow) {
+      if (ownerSim < ownerThr) {
+        console.log(
+          activeTaskFollow
+            ? `[声纹] 临近门槛(${ownerSim.toFixed(3)})且处于主人操控续句窗口→当主人（不误入群聊）`
+            : `[声纹] 短句声纹不稳(${ownerSim.toFixed(3)})但紧跟主人对话→当主人`,
+        );
+      }
       const nowOwner = Date.now();
       voice.lastOwnerAt = nowOwner;
       if (
@@ -670,7 +743,7 @@ export function makeVoiceIn(ctx: { socket: WebSocket; voice: VoiceBox; chat: Cha
           });
         } catch {  }
       }
-      const t = getText();
+      const t = readTextOnce();
       if (!t) { console.log("[诊断] 判为主人但识别为空/杂音，丢弃"); return; }
       recordOwnerVoiceEmotion(rawEmotion);
       bargeInIfReplying(t);
@@ -695,7 +768,7 @@ export function makeVoiceIn(ctx: { socket: WebSocket; voice: VoiceBox; chat: Cha
         if (!qualityFlaws(quality) && Math.random() < 0.2) addVoiceprint(best.personId, ev);
       }
       onRoomChange?.();
-      const t = getText();
+      const t = readTextOnce();
       bargeInIfReplying(t);
       if (t) {
         addUtterance({ personId: best.personId || null, text: t, addressedToPet: calledName(t) || voice.groupMode, peakRms: voice.lastSegPeak });
@@ -704,7 +777,7 @@ export function makeVoiceIn(ctx: { socket: WebSocket; voice: VoiceBox; chat: Cha
       }
       return;
     }
-    const t = getText();
+    const t = readTextOnce();
     if (!t) { console.log("[诊断] 不是主人、识别为空/杂音，丢弃"); return; }
     const NAME_MAX_LEN = 25;
     const guestAmb = currentAmbientMode();

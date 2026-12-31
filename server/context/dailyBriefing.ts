@@ -5,7 +5,9 @@ import { isLoopback } from "../access";
 import { briefSent, markBriefSent } from "../tickets/brief";
 import { privacyOn } from "../privacy";
 import { timetable } from "../schedule/store";
-import type { TimetableEntry } from "../schedule/logic";
+import { isEntryActiveOn, type TimetableEntry } from "../schedule/logic";
+import { currentTermStart } from "../schedule/store";
+import { holidayOf } from "../goals/cnHolidays";
 import { openTodos, type TodoRow } from "../todos";
 import { getCachedWeather, type WeatherSnapshot } from "../weather";
 import { listTurnTrackedTodos } from "../goals/turnRollover";
@@ -71,6 +73,8 @@ export interface BriefingDeps {
   calendarEvents?: readonly CalendarEntry[];
   safetyNetPendingCount?: number;
   prepReadyCount?: number;
+  holiday?: ReturnType<typeof holidayOf>;
+  termStart?: string;
 }
 
 interface BriefingState {
@@ -197,6 +201,51 @@ function weatherTip(w: WeatherSnapshot | null): string | null {
   return `${w.label} ${w.tempC}°C${range}${extra.length ? `，${extra.join("、")}` : ""}`;
 }
 
+function tomorrowWeatherTip(w: WeatherSnapshot | null): string | null {
+  if (!w) return null;
+  const hasTomorrow = Boolean(w.tomorrowLabel) || (w.tomorrowLowC !== undefined && w.tomorrowHighC !== undefined);
+  if (!hasTomorrow) return null;
+  const label = w.tomorrowLabel || w.label;
+  const range = w.tomorrowLowC !== undefined && w.tomorrowHighC !== undefined
+    ? `${w.tomorrowLowC}~${w.tomorrowHighC}°C`
+    : w.tomorrowHighC !== undefined
+      ? `最高 ${w.tomorrowHighC}°C`
+      : w.tomorrowLowC !== undefined
+        ? `最低 ${w.tomorrowLowC}°C`
+        : "";
+  const extra: string[] = [];
+  if (w.tomorrowCode === "rain" || w.tomorrowCode === "storm" || (typeof w.tomorrowRainProbPct === "number" && w.tomorrowRainProbPct >= 55)) {
+    extra.push("记得带伞");
+  } else if (w.tomorrowCode === "snow") {
+    extra.push("下雪路滑注意保暖");
+  }
+  const refCold = w.tomorrowHighC ?? w.tomorrowLowC;
+  if ((typeof refCold === "number" && refCold <= 8) || (typeof w.tomorrowLowC === "number" && w.tomorrowLowC <= 0)) {
+    extra.push("偏冷多穿点");
+  }
+  return `${label}${range ? ` ${range}` : ""}${extra.length ? `，${extra.join("、")}` : ""}`;
+}
+
+function trimBriefSlice(text: string, maxLen: number): string {
+  const s = String(text || "").trim();
+  if (s.length <= maxLen) return s;
+  return s.slice(0, maxLen).replace(/[（(\[【｜|:：、，,\-–—\s]+$/, "").trim() || s.slice(0, maxLen);
+}
+
+function formatBriefTodoLine(t: TodoRow, maxLen = 32): string {
+  const cleanWhat = trimBriefSlice(t.what, maxLen);
+  const ms = Date.parse(t.dueAt);
+  if (!Number.isFinite(ms)) return cleanWhat;
+  const when = appMdHm(ms);
+  const p = appParts(ms);
+  const hm = appHm(ms);
+  const startsWithDate = new RegExp(`^(?:20\\d{2}[-/.年]\\s*)?(?:0?${p.month}\\s*[月./-]\\s*0?${p.day}[日号]?|今天|明天|今晚|明早)`).test(cleanWhat);
+  const hasClock = /(?:\d{1,2}[:：]\d{2}|\d{1,2}点)/.test(cleanWhat);
+  if (startsWithDate && hasClock) return cleanWhat;
+  if (startsWithDate) return `${hm} ${cleanWhat}`;
+  return `${when} ${cleanWhat}`;
+}
+
 export function buildDailyBriefing(
   kind: BriefingKind,
   now = Date.now(),
@@ -207,9 +256,16 @@ export function buildDailyBriefing(
   const todayKey = appDayKey(now);
   const targetWd = weekday1to7(targetMs);
 
-  const entries = (deps.timetable ?? timetable())
-    .filter((e) => e.weekday === targetWd)
-    .sort((a, b) => (a.start ?? "99:99").localeCompare(b.start ?? "99:99"));
+  const isMocked = deps.timetable !== undefined || deps.openTodos !== undefined;
+  const targetHoliday = deps.holiday !== undefined ? deps.holiday : holidayOf(targetDayKey);
+  const isHolidayRest = targetHoliday?.kind === "休";
+  const termStart = deps.termStart !== undefined ? deps.termStart : (deps.timetable !== undefined ? undefined : currentTermStart());
+
+  const entries = isHolidayRest
+    ? []
+    : (deps.timetable ?? timetable())
+        .filter((e) => e.weekday === targetWd && (!termStart || isEntryActiveOn(e, targetMs, termStart)))
+        .sort((a, b) => (a.start ?? "99:99").localeCompare(b.start ?? "99:99"));
   const classes = entries.map((e) => `${e.start ?? "待定"} ${e.course}${e.place ? `（${e.place}）` : ""}`);
 
   const allTodos = deps.openTodos ?? openTodos(40);
@@ -227,11 +283,7 @@ export function buildDailyBriefing(
   const urgentTodos = kind === "evening"
     ? [...todayRemaining, ...dayTodos].slice(0, 4)
     : (dayTodos.length ? dayTodos : allTodos.slice(0, 3)).slice(0, 4);
-  const todos = urgentTodos.map((t) => {
-    const ms = Date.parse(t.dueAt);
-    const when = Number.isFinite(ms) ? `${appMdHm(ms)} ` : "";
-    return `${when}${t.what.slice(0, 32)}`;
-  });
+  const todos = urgentTodos.map((t) => formatBriefTodoLine(t, 32));
 
   const runs = (deps.runs ?? listSupervisedRuns(15)).filter((r) => r.status === "awaiting_approval");
   const approvals = runs.slice(0, 3).map((r) => `「${r.goal.slice(0, 24)}」待批复放行`);
@@ -243,7 +295,9 @@ export function buildDailyBriefing(
   });
 
   const w = deps.weather !== undefined ? deps.weather : getCachedWeather(now);
-  const weatherLine = weatherTip(w);
+  const todayWeatherLine = weatherTip(w);
+  const tomorrowWeatherLine = tomorrowWeatherTip(w);
+  const weatherLine = kind === "evening" ? (tomorrowWeatherLine ?? todayWeatherLine) : todayWeatherLine;
 
   const prefs = getBriefingPrefs();
   const stCache = loadState();
@@ -253,13 +307,22 @@ export function buildDailyBriefing(
       ? stCache.cachedNews.slice(0, 2)
       : []);
 
-  const isMocked = deps.timetable !== undefined || deps.openTodos !== undefined;
   const priv = privacyOn();
 
   const sleepMinVal = deps.sleepMin !== undefined
     ? deps.sleepMin
     : (!priv && !isMocked && kind === "morning"
-      ? (() => { try { const m = healthSummaryView(now).lastSleepMin; return m > 0 ? m : null; } catch { return null; } })()
+      ? (() => {
+        try {
+          const h = healthSummaryView(now);
+          const sleepEndAt = h.lastSleepEndAt ?? 0;
+          if (h.lastSleepMin <= 0 || sleepEndAt <= 0) return null;
+          const ageMs = now - sleepEndAt;
+          const endedToday = appDayKey(sleepEndAt) === todayKey;
+          if (!endedToday && (ageMs > 14 * 3_600_000 || ageMs < -3_600_000)) return null;
+          return h.lastSleepMin;
+        } catch { return null; }
+      })()
       : null);
   const sleepNote = typeof sleepMinVal === "number" && sleepMinVal >= 60
     ? (sleepMinVal < 390
@@ -309,6 +372,8 @@ export function buildDailyBriefing(
     if (sleepNote) parts.push(sleepNote);
     if (classes.length) {
       parts.push(`共 ${classes.length} 节课，首节 ${classes[0]}`);
+    } else if (isHolidayRest) {
+      parts.push(`今天是${targetHoliday?.name || "节假日"}放假，无排课`);
     } else {
       parts.push("今天课表无排课");
     }
@@ -332,16 +397,15 @@ export function buildDailyBriefing(
       const firstStart = entries[0]?.start ?? "";
       const earlyHint = firstStart && firstStart <= "08:30" ? "⚠️ 明天有早课：" : "明天首节课：";
       parts.push(`${earlyHint}${classes[0]}（全天 ${classes.length} 节）`);
+    } else if (isHolidayRest) {
+      parts.push(`明天是${targetHoliday?.name || "节假日"}放假，没有排课`);
     } else {
       parts.push("明天没有排课");
     }
     if (todayRemaining.length) {
-      parts.push(`今天还剩 ${todayRemaining.length} 项待办未销账：${todayRemaining.slice(0, 2).map((t) => t.what.slice(0, 20)).join("、")}`);
+      parts.push(`今天还剩 ${todayRemaining.length} 项待办未销账：${todayRemaining.slice(0, 2).map((t) => trimBriefSlice(t.what, 20)).join("、")}`);
     } else if (dayTodos.length) {
-      const tomorrowLines = dayTodos.slice(0, 2).map((t) => {
-        const ms = Date.parse(t.dueAt);
-        return `${Number.isFinite(ms) ? `${appMdHm(ms)} ` : ""}${t.what.slice(0, 24)}`;
-      });
+      const tomorrowLines = dayTodos.slice(0, 2).map((t) => formatBriefTodoLine(t, 24));
       parts.push(`明天安排：${tomorrowLines.join("；")}`);
     } else {
       parts.push("明天暂无待办安排");
@@ -354,6 +418,8 @@ export function buildDailyBriefing(
     const gentleNote = deps.wellnessNote !== undefined ? deps.wellnessNote : wellnessBriefingHint(now);
     if (gentleNote) {
       parts.push(gentleNote);
+    } else if (tomorrowWeatherLine) {
+      parts.push(`明日天气 ${tomorrowWeatherLine}`);
     } else if (weatherLine) {
       parts.push(`当前天气 ${weatherLine}`);
     }

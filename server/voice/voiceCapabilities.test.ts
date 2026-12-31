@@ -245,19 +245,54 @@ test("🎙⚡ parseVoiceCapabilityIntent：覆盖全部 7 项核心语音直达�
   assert.equal(parseVoiceCapabilityIntent("切到by107"), null);
   assert.equal(parseVoiceCapabilityIntent("把桌宠窗口最小化"), null);
 
-  const openBili = parseVoiceCapabilityIntent("帮我打开B站");
-  assert.equal(openBili?.kind, "pc_open");
-  if (openBili?.kind === "pc_open") {
-    assert.equal(openBili.target.kind, "site");
-    assert.equal(openBili.target.name, "哔哩哔哩");
+  const openBiliSite = parseVoiceCapabilityIntent("帮我打开B站", {
+    resolveOpen: (q) => (q === "B站" ? { kind: "site", name: "哔哩哔哩", target: "https://www.bilibili.com" } : null),
+  });
+  assert.equal(openBiliSite?.kind, "pc_open");
+  if (openBiliSite?.kind === "pc_open") {
+    assert.equal(openBiliSite.target.kind, "site");
+    assert.equal(openBiliSite.target.name, "哔哩哔哩");
+  }
+  const openTaskbarBili = parseVoiceCapabilityIntent("帮我打开任务栏里面那个B站的客户端。", {
+    miniSkydiveEnabled: true,
+    resolveOpen: (q) => (/B站.*客户端/i.test(q) ? { kind: "app", name: "哔哩哔哩", target: "C:\\Menu\\哔哩哔哩.lnk" } : null),
+  });
+  assert.equal(openTaskbarBili?.kind, "pc_open", "打开任务栏里的已装客户端应直达 pc_open，不再交给视觉乱点任务栏");
+  if (openTaskbarBili?.kind === "pc_open") {
+    assert.equal(openTaskbarBili.target.kind, "app");
+    assert.equal(openTaskbarBili.target.name, "哔哩哔哩");
   }
   assert.equal(parseVoiceCapabilityIntent("帮我打开控制面板"), null);
   assert.equal(parseVoiceCapabilityIntent("帮我打开控制台"), null);
+
+  const closeNetease = parseVoiceCapabilityIntent("把把网易云的那个界面关掉。", { miniSkydiveEnabled: true });
+  assert.equal(closeNetease?.kind, "pc_window");
+  if (closeNetease?.kind === "pc_window") {
+    assert.equal(closeNetease.action, "close");
+    assert.equal(closeNetease.target, "网易云");
+  }
+  const closeFrontPost = parseVoiceCapabilityIntent("现在这个最前面的什么店面把它关了，我不要这个投稿。", { miniSkydiveEnabled: true });
+  assert.equal(closeFrontPost?.kind, "pc_window");
+  if (closeFrontPost?.kind === "pc_window") {
+    assert.equal(closeFrontPost.action, "close");
+    assert.equal(closeFrontPost.target, "投稿");
+    assert.equal(closeFrontPost.fallbackForeground, true);
+  }
+  const closeCurWin = parseVoiceCapabilityIntent("把当前窗口关掉", { miniSkydiveEnabled: true });
+  assert.equal(closeCurWin?.kind, "pc_window");
+  if (closeCurWin?.kind === "pc_window") {
+    assert.equal(closeCurWin.action, "close");
+    assert.equal(closeCurWin.target, undefined);
+  }
+  assert.equal(parseVoiceCapabilityIntent("把床头灯关掉", { miniSkydiveEnabled: true }), null, "智能灯绝不能被窗口关闭截胡");
 
   const fastClick = parseVoiceCapabilityIntent("帮我把屏幕上那个弹窗关掉", { miniSkydiveEnabled: true });
   assert.equal(fastClick?.kind, "skydive_fast_gui");
   const fastMusic = parseVoiceCapabilityIntent("去网易云搜一首晴天播放", { miniSkydiveEnabled: true });
   assert.equal(fastMusic?.kind, "skydive_fast_gui");
+  assert.equal(parseVoiceCapabilityIntent("开一下那个第一个直播间。", { miniSkydiveEnabled: true })?.kind, "skydive_fast_gui");
+  assert.equal(parseVoiceCapabilityIntent("点一下第一个直播间。", { miniSkydiveEnabled: true })?.kind, "skydive_fast_gui");
+  assert.equal(parseVoiceCapabilityIntent("呃，点那个直播。", { miniSkydiveEnabled: true })?.kind, "skydive_fast_gui");
   assert.equal(parseVoiceCapabilityIntent("帮我把屏幕上那个弹窗关掉", { miniSkydiveEnabled: false }), null);
   assert.equal(parseVoiceCapabilityIntent("帮我写个Python脚本整理这份表格", { miniSkydiveEnabled: true }), null);
   assert.equal(parseVoiceCapabilityIntent("帮我点一下确认付款下单", { miniSkydiveEnabled: true }), null);

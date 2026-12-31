@@ -544,6 +544,62 @@ test("⚡ 0ms 智能灯色温与亮度回退直控：覆盖「灯的色温调白
     const lastCall = serviceCalls[serviceCalls.length - 1];
     assert.equal(lastCall.data.brightness_pct, 21);
     assert.equal(lastCall.data.color_temp_kelvin, 5000);
+
+    // 2026-12-31 回归：刚控过床头灯后，说「开一下那个第一个直播间」或「把网易云关掉」绝不能借 multi-turn 截胡床头灯
+    const beforeHijackCalls = serviceCalls.length;
+    assert.equal(isDeterministicSmartHomeFastCommand("开一下那个第一个直播间。"), false);
+    assert.equal(isDeterministicSmartHomeFastCommand("把把网易云的那个界面关掉。"), false);
+    assert.equal(await handleSmartHomeUtterance("开一下那个第一个直播间。", Date.now()), null);
+    assert.equal(serviceCalls.length, beforeHijackCalls, "非家居对象指令绝不能触发床头灯开关");
+    // 真正的无指代多轮续控仍应照常放行
+    assert.equal(isDeterministicSmartHomeFastCommand("把它关掉"), true);
+    assert.equal(isDeterministicSmartHomeFastCommand("开一下"), true);
+    assert.equal(isDeterministicSmartHomeFastCommand("再暗一点"), true);
+  } finally {
+    _resetSmartHomeForTest();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("🛡 2026-12-31 回归：后台自动场景（fromAutoScene）执行后不得污染用户对话的 multi-turn 上下文", async () => {
+  const { isDeterministicSmartHomeFastCommand } = await import("./smartHome");
+  const { runConfirmedControl } = await import("./smartHome/runtimeWatcher");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "partita-smarthome-autoscene-"));
+  const storeFile = path.join(dir, "smart-devices.json");
+  const makeState = (): HaEntityState => ({
+    entity_id: "light.auto_lamp",
+    state: "on",
+    attributes: { friendly_name: "床头灯", brightness: 120, color_temp_kelvin: 4000 },
+  });
+  _resetSmartHomeForTest({
+    storeFile,
+    delayMs: 0,
+    client: {
+      async listStates() { return [makeState()]; },
+      async getState(id) { return id === "light.auto_lamp" ? makeState() : null; },
+      async callService() { return true; },
+    },
+  });
+  try {
+    await handleSmartHomeUtterance("看看有没有新设备", Date.now());
+    await handleSmartHomeUtterance("好，叫床头灯吧", Date.now());
+    await runConfirmedControl(
+      {
+        deviceKey: "ha:auto_lamp",
+        alias: "床头灯",
+        entityId: "light.auto_lamp",
+        domain: "light",
+        service: "turn_on",
+        serviceData: {},
+        actionLabel: "打开",
+        expectedDesc: "开启",
+        askedAt: Date.now(),
+      },
+      Date.now(),
+      { fromAutoScene: true, recordHabit: false },
+    );
+    assert.equal(isDeterministicSmartHomeFastCommand("开一下"), false, "自动场景静默开灯不应让后续无主语「开一下」误判成多轮控灯");
+    assert.equal(isDeterministicSmartHomeFastCommand("开一下那个第一个直播间。"), false);
   } finally {
     _resetSmartHomeForTest();
     fs.rmSync(dir, { recursive: true, force: true });

@@ -39,8 +39,75 @@ const SITES: readonly SiteSpec[] = [
 
 export function listOpenSites(): readonly SiteSpec[] { return SITES; }
 
+const APP_ALIAS_GROUPS: readonly (readonly string[])[] = [
+  ["b站", "bilibili", "哔哩哔哩", "小破站"],
+  ["网易云", "网易云音乐", "网易音乐", "cloudmusic"],
+  ["qq音乐", "qqmusic"],
+  ["微信", "wechat", "weixin"],
+  ["谷歌浏览器", "googlechrome", "chrome"],
+  ["edge", "microsoftedge", "edge浏览器"],
+  ["飞书", "feishu", "lark"],
+  ["钉钉", "dingtalk"],
+  ["steam", "蒸汽平台"],
+  ["抖音", "douyin"],
+  ["小红书", "xiaohongshu"],
+  ["高德", "高德地图", "amap"],
+];
+
+const AUX_SHORTCUT_KEYWORDS = [
+  "投稿",
+  "快捷方式",
+  "直播姬",
+  "助手",
+  "工具",
+  "插件",
+  "更新",
+  "修复",
+  "配置",
+  "launcher",
+  "updater",
+  "helper",
+];
+
 function norm(s: string): string {
   return (s || "").toLowerCase().replace(/[\s\-_·・—–]/g, "").trim();
+}
+
+function stripAppWrapper(q: string): string {
+  return q
+    .replace(/(?:的)?(?:桌面)?(?:客户端|软件|应用|程序|桌面端|桌面版|app)$/i, "")
+    .replace(/^的+|的+$/g, "")
+    .trim();
+}
+
+function stripWebWrapper(q: string): string {
+  return q
+    .replace(/(?:的)?(?:网页版|网页|官网|网站|页面)$/i, "")
+    .replace(/^的+|的+$/g, "")
+    .trim();
+}
+
+function expandAppQueryVariants(q: string): string[] {
+  const base = norm(q);
+  const stripped = norm(stripAppWrapper(q));
+  const out = new Set<string>();
+  for (const seed of [base, stripped]) {
+    if (!seed) continue;
+    out.add(seed);
+    for (const group of APP_ALIAS_GROUPS) {
+      if (group.some((a) => norm(a) === seed)) {
+        for (const a of group) out.add(norm(a));
+      }
+    }
+  }
+  return [...out];
+}
+
+function hasUnexpectedAuxKeyword(appNorm: string, queryNorm: string): boolean {
+  for (const kw of AUX_SHORTCUT_KEYWORDS) {
+    if (appNorm.includes(kw) && !queryNorm.includes(kw)) return true;
+  }
+  return false;
 }
 
 function asUrl(q: string): OpenTarget | null {
@@ -59,28 +126,36 @@ function asBareDomain(q: string): OpenTarget | null {
 }
 
 function matchSite(q: string): OpenTarget | null {
-  const n = norm(q);
-  if (!n) return null;
-  for (const s of SITES) {
-    if (s.alias.some((a) => norm(a) === n) || norm(s.name) === n) {
-      return { kind: "site", name: s.name, target: s.url };
+  const candidates = [...new Set([norm(q), norm(stripWebWrapper(q)), norm(stripAppWrapper(q))].filter(Boolean))];
+  if (!candidates.length) return null;
+  for (const n of candidates) {
+    for (const s of SITES) {
+      if (s.alias.some((a) => norm(a) === n) || norm(s.name) === n) {
+        return { kind: "site", name: s.name, target: s.url };
+      }
     }
   }
   return null;
 }
 
 function matchApp(q: string, apps: readonly { name: string; path: string }[]): OpenTarget | null {
-  const n = norm(q);
-  if (!n) return null;
+  const rawNorm = norm(q);
+  const variants = expandAppQueryVariants(q);
+  if (!variants.length) return null;
   let best: { tier: number; app: { name: string; path: string } } | null = null;
   for (const app of apps) {
     const an = norm(app.name);
     if (!an) continue;
+    if (hasUnexpectedAuxKeyword(an, rawNorm)) continue;
     let tier = -1;
-    if (an === n) tier = 0;
-    else if (n.length >= 2 && an.startsWith(n)) tier = 1;
-    else if (n.length >= 2 && an.includes(n)) tier = 2;
-    else if (an.length >= 2 && n.includes(an)) tier = 3;
+    for (const n of variants) {
+      let t = -1;
+      if (an === n) t = 0;
+      else if (n.length >= 2 && an.startsWith(n)) t = 1;
+      else if (n.length >= 2 && an.includes(n)) t = 2;
+      else if (an.length >= 2 && n.includes(an)) t = 3;
+      if (t >= 0 && (tier < 0 || t < tier)) tier = t;
+    }
     if (tier < 0) continue;
     if (!best || tier < best.tier || (tier === best.tier && app.name.length < best.app.name.length)) {
       best = { tier, app };
@@ -96,6 +171,8 @@ export function resolveOpenTarget(
   const q = (query || "").trim().replace(/^["'「『（(]+|["'」』）)]+$/g, "");
   if (!q || q.length > 200) return null;
   if (/^[a-z][a-z0-9+.-]*:/i.test(q) && !/^https?:/i.test(q)) return null;
+  const preferWeb = /(?:网页版|网页|官网|网站)$/.test(q);
+  if (preferWeb) return asUrl(q) ?? asBareDomain(q) ?? matchSite(q);
   return asUrl(q) ?? asBareDomain(q) ?? matchApp(q, apps) ?? matchSite(q);
 }
 

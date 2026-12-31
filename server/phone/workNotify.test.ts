@@ -165,6 +165,22 @@ test("🔔 扩展通知提炼：短信面试/教务截止 + 办公通知纯本�
     at: AT,
   }, AT), null);
 
+  assert.equal(extractActionableNotification({
+    pkg: "com.android.mms.service",
+    app: "信息",
+    title: "10086",
+    text: "中国移动：【某省商务厅】2026年汽车报废更新补贴政策倒计时！请符合条件的消费者抓紧提交申请材料，截止日期将至，详情可拨打12345。",
+    at: AT,
+  }, AT), null, "运营商/政务普发补贴宣传短信不得误抽为待办");
+
+  assert.equal(extractActionableNotification({
+    pkg: "com.android.mms.service",
+    app: "信息",
+    title: "10086",
+    text: "中国移动：【某省反恐怖工作领导小组】全民反恐，共筑安全防线，请于日常提高警惕。",
+    at: AT,
+  }, AT), null, "反恐/反诈公益宣传短信不得误抽为待办");
+
   const workAct = extractWorkNotificationAction({
     pkg: "com.tencent.wework",
     app: "企业微信",

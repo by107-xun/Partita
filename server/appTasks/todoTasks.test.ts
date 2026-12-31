@@ -34,6 +34,16 @@ test("📋 可由桌宠代办的待办自动进帮办（含近期汇报、6~14�
   assert.equal(reportUndated!.deliver?.files, "文档");
   assert.match(reportUndated!.ask, /起草初稿吗/);
 
+  const writtenWithParenPpt = prepOfferOf({
+    id: 184,
+    what: "完成公共政策小组文字版报告（含PPT内容小论文）及纸质版，1月8日前提交",
+    dueAt: new Date(NOW + 8 * DAY).toISOString(),
+    state: "open",
+  }, NOW, false);
+  assert.ok(writtenWithParenPpt);
+  assert.equal(writtenWithParenPpt!.deliver?.files, "文档", "文字版报告括号里顺带提及 PPT 不应误判为做 PPT 和讲稿");
+  assert.match(writtenWithParenPpt!.ask, /起草初稿吗/);
+
   const researchUndated = prepOfferOf({ id: 13, what: "做近五年新能源政策文献检索与综述", dueAt: "", state: "open" }, NOW, false);
   assert.ok(researchUndated);
   assert.equal(researchUndated!.deliver?.files, "调研文档");

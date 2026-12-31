@@ -2810,7 +2810,20 @@ export function makeChat(ctx: { socket: WebSocket; voice: VoiceBox; chat: ChatBo
       if (voice.replyPeakRms > 0) console.log(`[全双工·校准] 本轮回复期间麦克风峰值 rms≈${voice.replyPeakRms.toFixed(3)}（打断门槛 ${BARGE_RMS}；你想打断却没断说明峰值<门槛，告诉我我再降）`);
       await compactHistory(runtime);
       persistConvo(runtime);
-      if (learnOwner && !privacyBlocked && userText.trim()) learnFromOwner(userText, wasInterrupted ? "" : full, extras.ambientVoice ? { ambientVoice: true } : undefined);
+      const skipImmediateCommandTodo = Boolean(
+        isInstantL1FastTurn
+        || preVoiceCap
+        || preSmartHomeFast
+        || preSystemTool
+        || preVcIntent
+        || preSelfControlFast,
+      );
+      if (learnOwner && !privacyBlocked && userText.trim()) {
+        learnFromOwner(userText, wasInterrupted ? "" : full, {
+          ...(extras.ambientVoice ? { ambientVoice: true } : {}),
+          ...(skipImmediateCommandTodo ? { skipTodo: true } : {}),
+        });
+      }
       else if (!proactive && !privacyBlocked && speakerTag && userText.trim()) {
         const ep = recordNonOwnerEpisode({ speakerTag, personId: extras.speakerPersonId, text: userText });
         if (ep) { embedEpisode(ep); broadcastEpisodes(); }
