@@ -269,13 +269,26 @@ export function calendarMeetingAt(entries: readonly Pick<CalendarEntry, "title" 
     && MEETING_WORDS.test(e.title));
 }
 
-const EXAM_PHRASE = /交卷|收卷|答题卡|监考|考场|考生|开考|准考证|涂卡|作答时间|考试时间|开始答题|停笔|发卷子|发试卷|拿到卷子|拿到试卷|写好名字|写上名字|写好姓名|晚到的/g;
+const EXAM_LIVE_PHRASE = /交卷|收卷|开考|开始答题|停笔|停止作答|发卷子|发试卷|拿到卷子|拿到试卷|写好名字|写上名字|写好姓名|晚到的|把卷子翻过来|卷子翻过来|把试卷翻过来|试卷翻过来/g;
+const EXAM_META_PHRASE = /答题卡|监考|考场|考生|准考证|涂卡|作答时间|考试时间/g;
 const EXAM_PAPER = /卷子|试卷|答卷|草稿纸/;
+const EXAM_BRIEFING_CUE = /(?:准备考试|帮大家准备|期末考试|考试的一些细节|没有补考|补考|平时分|占\s*\d+\s*%|最后一[堂节]课|下周|下节|下一次|下次|明天|后天|到时候|到时|那天|前一天|提前.{0,6}提醒|\d{1,2}\s*月\s*\d{1,2}\s*[日号].{0,8}(?:提醒|考|考试))/g;
 const recentText = (lines: readonly HeardLine[], now: number) => lines.filter((l) => now - l.atMs <= SCENE_LOOKBACK_MS).map((l) => l.text).join("");
 export function examEvidence(lines: readonly HeardLine[], now: number, scheduled = false): number {
   const text = recentText(lines, now);
-  const heard = new Set(text.match(EXAM_PHRASE) ?? []).size + (EXAM_PAPER.test(text) ? 1 : 0);
-  return heard ? heard + (scheduled ? 1 : 0) : 0;
+  const live = new Set(text.match(EXAM_LIVE_PHRASE) ?? []).size;
+  const meta = new Set(text.match(EXAM_META_PHRASE) ?? []).size;
+  const paper = EXAM_PAPER.test(text) ? 1 : 0;
+  const heard = live + meta + paper;
+  if (!heard) return 0;
+  const briefing = new Set(text.match(EXAM_BRIEFING_CUE) ?? []).size;
+  if (!scheduled) {
+    if (live === 0) return Math.min(1, heard);
+    if (briefing >= 2 && live <= 1) return 1;
+    return heard;
+  }
+  if (live === 0 && briefing >= 2) return 1;
+  return heard + 1;
 }
 export function examLike(lines: readonly HeardLine[], now: number, scheduled = false): boolean {
   return examEvidence(lines, now, scheduled) >= 2;
@@ -346,6 +359,7 @@ export function sceneFrom(i: {
   continuingWithinGrace?: boolean;
   lines: readonly { source: string; lines: readonly HeardLine[] }[];
   examScheduled?: boolean;
+  examSuppressed?: boolean;
   classScheduled: boolean;
   pcEntertainmentBleed?: boolean;
   dormNotInClassroom?: boolean;
@@ -355,8 +369,10 @@ export function sceneFrom(i: {
 }, now: number): { scene: Scene | null; basis: string[] } {
   if (i.manualMeeting) return { scene: "开会", basis: [i.manualMeetingSource || "手表标记"] };
   if (i.meeting) return { scene: "开会", basis: [i.meetingSource ? `电脑声音（${i.meetingSource}）` : "电脑声音"] };
-  const exam = i.lines.filter((x) => examLike(x.lines, now, !!i.examScheduled)).map((x) => x.source);
-  if (exam.length) return { scene: "考试", basis: i.examScheduled ? ["考试待办", ...exam] : exam };
+  if (!i.examSuppressed) {
+    const exam = i.lines.filter((x) => examLike(x.lines, now, !!i.examScheduled)).map((x) => x.source);
+    if (exam.length) return { scene: "考试", basis: i.examScheduled ? ["考试待办", ...exam] : exam };
+  }
   if (i.dismissedAutoScene) return { scene: null, basis: [] };
   const freshOrContinuingClass = (ls: readonly HeardLine[]) => !!i.continuingClass || hasFreshNonSelfSpeech(ls, now);
   const freshOrContinuingMeeting = (ls: readonly HeardLine[]) => !!i.continuingMeeting || hasFreshNonSelfSpeech(ls, now);
@@ -387,7 +403,7 @@ export function sceneFrom(i: {
         ? "上课"
         : i.continuingMeeting
           ? "开会"
-          : (i.recentBreakScene ?? "开会");
+          : (i.recentBreakScene ?? (i.classScheduled && !i.dormNotInClassroom ? "上课" : "开会"));
       return { scene: cand, basis: [DOMAIN_AGNOSTIC_TAG, ...sustained] };
     }
   }
@@ -500,6 +516,10 @@ function readSavedScene(): SavedScene | null {
 
 export const EXAM_HOLD_MS = 2 * 3_600_000;
 let examUntil = 0;
+let examWasScheduled = false;
+let examVetoUntil = 0;
+let examCheckAt = 0;
+let examCheckPending = false;
 export function examEndOf(entry: { end?: string } | null | undefined, now: number): number {
   const m = /^(\d{1,2}):(\d{2})$/.exec(entry?.end ?? "");
   if (!m) return now + EXAM_HOLD_MS;
@@ -933,6 +953,7 @@ export function refreshScene(now = Date.now()): SceneState {
     lines: lineGroups,
     classScheduled,
     examScheduled,
+    examSuppressed: !examScheduled && now < examVetoUntil,
     pcEntertainmentBleed,
     dormNotInClassroom,
     allowOneOnOneCheck: entryRefereeEnabled,
@@ -991,8 +1012,48 @@ export function refreshScene(now = Date.now()): SceneState {
       refereeInFlight = false;
     }
   }
-  if (got.scene === "考试" && prev?.scene !== "考试") examUntil = examEndAt(now);
-  if (got.scene === "上课" && now < examUntil) got = { scene: "考试", basis: ["这一节前面认出在考试"] };
+  if (prev?.scene === "考试" && !examWasScheduled && !examScheduled && entryRefereeEnabled && !examCheckPending && !dismissedAutoScene && now - prev.since >= 180_000 && now - examCheckAt >= 180_000) {
+    const recent3m = voiceLines.filter((l) => l.atMs <= now && now - l.atMs <= 180_000 && l.text.trim());
+    const others3m = recent3m.filter((l) => !l.self).map((l) => l.text).join("");
+    const nonSelf3mCount = recent3m.filter((l) => !l.self).length;
+    if (nonSelf3mCount >= 4 && others3m.length >= 220 && monologueLike(recent3m, now)) {
+      const generation = ++refereeGeneration;
+      const started = Date.now();
+      examCheckPending = true;
+      examCheckAt = now;
+      const transcript = recent3m.slice(-24).map((l) => (l.self ? "主人：" : "旁人：") + l.text.trim()).join("\n").slice(-900);
+      void entryRefereeFn({
+        candidate: "上课",
+        transcript,
+        classScheduled,
+        meetingScheduled,
+        placeLabel: semPlaceNow?.label,
+        placeCategory: semPlaceNow ? PLACE_CATEGORY_LABEL[semPlaceNow.category] : undefined,
+        oneOnOneHint: false,
+        recentBreakHint: "此前疑似进入「考试」，但现场仍在持续密集讲课。请判断此刻是老师在上课（含考前复习/讲考试要求/讲评试卷）还是真正正在考场笔试作答？若是上课请判「上课」，若确实正在考场作答请判「无」以保留考试状态。",
+      }).then((v) => {
+        if (generation !== refereeGeneration || attentionNow.scene?.scene !== "考试" || attentionNow.scene?.since !== prev.since) return;
+        const tNow = now + Math.max(0, Date.now() - started);
+        if (v?.scene === "上课") {
+          examUntil = 0;
+          examWasScheduled = false;
+          examVetoUntil = tNow + SCENE_LOOKBACK_MS;
+          refereeCache = { verdict: "上课", until: tNow + SCENE_REFEREE_APPROVE_MS, reason: v.reason };
+          console.log(`[场合·语义裁判] 解除误判「考试」→ 改判「上课」（${v.reason || "持续授课非考场作答"}）`);
+          refreshScene(tNow + 1000);
+        }
+      }).catch(() => {  }).finally(() => {
+        if (generation === refereeGeneration) examCheckPending = false;
+      });
+    }
+  }
+  const refereeOverrodeExam = !examWasScheduled && !examScheduled && refereeCache?.verdict === "上课" && now < refereeCache.until;
+  if (refereeOverrodeExam && now < examUntil) examUntil = 0;
+  if (got.scene === "考试" && prev?.scene !== "考试") {
+    examUntil = examEndAt(now);
+    examWasScheduled = examScheduled;
+  }
+  if (got.scene === "上课" && now < examUntil && !refereeOverrodeExam) got = { scene: "考试", basis: ["这一节前面认出在考试"] };
   if (got.scene) holdUntil = 0;
   const haveHeard = [...heard.values()].some((ls) => ls.some((l) => now - l.atMs <= SCENE_LOOKBACK_MS && l.text.trim()));
   const holding = !got.scene && !!prev?.scene && now < holdUntil && !(prev.scene === "上课" && haveHeard);
@@ -1136,6 +1197,11 @@ export function startScene(): void {
 export function _resetSceneForTest(): void {
   heard.clear(); listeners.length = 0; attentionNow.scene = null; manualMeetingState = null;
   persistOn = false; savedScene = null; savedAt = 0; holdUntil = 0; endedWhileDown = null; sceneFile = null;
+  examUntil = 0;
+  examWasScheduled = false;
+  examVetoUntil = 0;
+  examCheckAt = 0;
+  examCheckPending = false;
   lastOfflineMeetingCueAt = 0;
   voiceCutoff = 0;
   voicePaused = false;

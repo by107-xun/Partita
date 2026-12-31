@@ -725,3 +725,90 @@ test("🏠🛋️ 2026-12-29 防宿舍室友闲聊误判课会：PPT 交付待�
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("📝🎓 2026-12-31 考前复习课防误判成考试：老师讲考场/考试时间/试卷占比不锁死为考试，且语义裁判确认上课后不再被旧 examUntil 打回", async () => {
+  const now = Date.parse("2026-12-31T10:00:00+08:00");
+  const say = (agoSec: number, text: string, self = false) => ({ atMs: now - agoSec * 1000, text, self });
+
+  // 1. 复现 2026-12-31 09:55 学术英语写作最后一堂复习课：老师预告下周期末考时间、迟到进不了考场、平时分与试卷占 60%
+  const reviewBriefing = [
+    say(240, "欢迎大家来到我们最后一堂课，这堂课我主要的目标就是复习，然后帮大家准备考试。"),
+    say(210, "我们先来看一下考试的一些细节内容，虽然我在考试之前会通过学习通再去提醒大家。"),
+    say(180, "这个到时考试就非常严肃，因为我们考试的时间它是固定的，然后我们这门课是没有补考。如果你9点45才到考场，那你就进不了考场了。"),
+    say(140, "这个信息我会在1月7号再提醒一下大家，那天要带好学生证身份证、2B铅笔橡皮。"),
+    say(90, "然后它是分两个部分，一个是平时分，这个试卷它占60%，有的考生不一定能及格哦。"),
+    say(40, "接下来我们来看一下学术论文摘要和材料方法部分应该怎么组织结构。"),
+  ];
+  assert.equal(examLike(reviewBriefing, now, false), false, "无考试日程、无现场发卷/开考/交卷口令的考前复习说明绝不误判为考试");
+  assert.equal(
+    sceneFrom({ meeting: false, lines: [{ source: "麦克风·手机", lines: reviewBriefing }], classScheduled: true, examScheduled: false }, now).scene,
+    "上课",
+    "复习课正常识别为上课",
+  );
+
+  // 2. 即使老师在考前预告中提到了一个动作词（如「下周开考」「平时分」「没有补考」「1月7号提醒」），明确属于未来考前说明也不误触发无日程考试
+  const briefingWithOneLiveWord = [
+    say(180, "欢迎大家来到我们最后一堂课，下周1月8号正式开考，这门课没有补考，平时分40%试卷占60%。"),
+    say(90, "请大家到时候提前进考场，我会在1月7号再发通知提醒。"),
+  ];
+  assert.equal(examLike(briefingWithOneLiveWord, now, false), false, "考前未来预告即使夹带单个「开考」也不触发正在考试");
+
+  // 3. 真正正在考试（发卷/翻过来/写好名字/开始答题/交卷）仍然立刻触发考试，不降低考试防作弊拦截敏感度
+  const realExam = [
+    say(90, "请各位考生安静，现在发试卷，拿到试卷后先在卷子上写好名字和学号。"),
+    say(40, "考试时间开始，请把卷子翻过来开始答题。"),
+  ];
+  assert.equal(examLike(realExam, now, false), true, "真实考场发卷与作答口令依然立刻识别为考试");
+
+  // 4. 双语/外语课无中文强教学词走长段演讲待核验时，若课表在点上默认候选「上课」而非「开会」
+  const bilingualLecture = [
+    say(160, "Okay so let us continue discussing the structure and content of an academic research paper introduction."),
+    say(130, "The first step is to explain why you choose this topic and what existing studies have already contributed."),
+    say(100, "Then you identify the research gap where previous studies have not explored clearly enough yet."),
+    say(75, "And that specific gap becomes your research objective and guides your methodology section directly."),
+    say(50, "When providing background facts and established knowledge, we usually use present simple tense."),
+    say(25, "When reviewing prior findings that remain relevant today, present perfect tense works much better."),
+  ];
+  const bilingualGot = sceneFrom({
+    meeting: false,
+    lines: [{ source: "实时识别·随身", lines: bilingualLecture }],
+    classScheduled: true,
+    allowDomainAgnosticReferee: true,
+  }, now);
+  assert.equal(bilingualGot.scene, "上课", "课表在点上的双语/外语连续授课候选应为「上课」而非「开会」");
+
+  // 5. 若某段未排期误触发了考试，随后持续密集讲课，语义裁判判定「上课」后应立即解除 examUntil 不再被拉回考试
+  _resetSceneForTest();
+  _sceneDebounceForTest(false);
+  try {
+    let calls = 0;
+    _setSceneEntryRefereeForTest(async () => {
+      calls++;
+      return { scene: "上课", reason: "持续英文写作讲课非笔试考场" };
+    });
+    const t0 = now;
+    noteHeardLines("麦克风·手机", [
+      { atMs: t0 - 30_000, text: "同学们拿到试卷先把卷子翻过来写好名字", self: false },
+    ], t0);
+    assert.equal(refreshScene(t0).scene, "考试", "初始发卷口令先安全进入考试");
+
+    // 4 分钟后现场持续密集讲课（非考场静默作答）
+    const t1 = t0 + 4 * 60_000;
+    noteHeardLines("麦克风·手机", [
+      { atMs: t1 - 150_000, text: "好那么下面我们来看一下今天要讲的学术写作第三章，关于文献综述里面怎么把不同研究脉络串联起来。", self: false },
+      { atMs: t1 - 120_000, text: "大家看屏幕上的第一个例句，作者先给出了领域里已经公认的背景事实，所以这里全部用的是现在时态。", self: false },
+      { atMs: t1 - 90_000, text: "紧接着第二句他在转折的地方引出了前人研究里还没有解决的空缺，这一步其实就是我们写引言最核心的逻辑。", self: false },
+      { atMs: t1 - 60_000, text: "如果你直接把几篇文献按时间顺序堆在一起，审稿人根本看不出你的研究问题是怎么自然推导出来的。", self: false },
+      { atMs: t1 - 30_000, text: "所以大家回去修改自己初稿的时候，一定要先把每一段的主题句和衔接词重新梳理一遍，下节课我们抽人点评。", self: false },
+    ], t1);
+    refreshScene(t1);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(calls, 1, "未排期考试后持续密集授课应触发一次语义裁判复核");
+    assert.equal(attentionNow.scene?.scene, "上课", "语义裁判确认上课后立即切换并解除 examUntil");
+    // 9 秒后再次刷新不再被旧 examUntil 打回考试
+    assert.equal(refreshScene(t1 + 9_000).scene, "上课", "后续刷新保持上课，不再被旧 examUntil 强拉回考试");
+  } finally {
+    _resetSceneForTest();
+    _sceneDebounceForTest(true);
+  }
+});
