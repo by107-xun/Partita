@@ -8,10 +8,11 @@ import { buildDesensitizedDiagnosticsZip, sanitizeDiagnosticText } from "./diagn
 
 test("🩺🔒 一键脱敏诊断包：强力擦除密钥/手机号/邮箱/用户路径，仅导出系统健康与卡顿摘要", () => {
   const cleaned = sanitizeDiagnosticText(
-    "User C:\\Users\\alice\\secret.txt token sk-1234567890abcdefghijklmnop phone 13812345678 mail demo@example.org 验证码 884210",
+    "User C:\\Users\\alice\\secret.txt token sk-1234567890abcdefghijklmnop pk-9876543210abcdefghijklmnop phone 13812345678 mail demo@example.org 验证码 884210",
   );
   assert.ok(!cleaned.includes("alice"));
   assert.ok(!cleaned.includes("sk-1234567890"));
+  assert.ok(!cleaned.includes("pk-9876543210"));
   assert.ok(!cleaned.includes("13812345678"));
   assert.ok(!cleaned.includes("demo@example.org"));
   assert.ok(!cleaned.includes("884210"));

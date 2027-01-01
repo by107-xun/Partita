@@ -220,3 +220,47 @@ test("⚡ adaptCloudParams：硅基流动混合思考模型默认显式关 enabl
     else delete process.env.PARTITA_CHAT_THINKING;
   }
 });
+
+test("🛡️ 401/402/403 鉴权故障识别 + 跨厂商应急兜底（跳过失效厂商、遵守隐私与仅本机锁）", async () => {
+  const { isProviderAuthOrBillingError, resolveEmergencyCloudFallback } = await import("./modelRouter");
+  const { isTransientHelpError } = await import("./goals/eventOffers");
+
+  assert.deepEqual(isProviderAuthOrBillingError(new Error("401 status code (no body)")), { matched: true, status: 401 });
+  assert.deepEqual(isProviderAuthOrBillingError({ status: 403, message: "Forbidden" }), { matched: true, status: 403 });
+  assert.deepEqual(isProviderAuthOrBillingError(new Error("insufficient balance")), { matched: true, status: 402 });
+  assert.deepEqual(isProviderAuthOrBillingError(new Error("ETIMEDOUT")), { matched: false });
+
+  assert.equal(isTransientHelpError(new Error("401 status code (no body)")), true, "401 应进入待办补抽队列防静默丢件");
+  assert.equal(isTransientHelpError(new Error("403 Forbidden")), true);
+
+  withTempRouter(() => {
+    const fakeEnv = {
+      SILICONFLOW_API_KEY: "pk-test-siliconflow-000000000000",
+      DEEPSEEK_API_KEY: "sk-test-deepseek-00000000000000",
+      ZHIPU_API_KEY: "zhipu-test-key-0000000000000000",
+    } as NodeJS.ProcessEnv;
+
+    const fb1 = resolveEmergencyCloudFallback("social_todo", new Set(["siliconflow"]), { env: fakeEnv });
+    assert.equal(fb1?.providerId, "deepseek", "硅基流动 401 时应跨厂商切到 DeepSeek");
+
+    const fb2 = resolveEmergencyCloudFallback("social_todo", new Set(["siliconflow", "deepseek"]), { env: fakeEnv });
+    assert.equal(fb2?.providerId, "zhipu", "硅基流动与 DeepSeek 都排除时应继续切到智谱");
+
+    const fbVision = resolveEmergencyCloudFallback("vision", new Set(["siliconflow"]), { env: fakeEnv });
+    assert.equal(fbVision?.providerId, "zhipu", "视觉槽位只应切到支持视觉的备选厂商");
+
+    assert.equal(
+      resolveEmergencyCloudFallback("social_todo", new Set(["siliconflow"]), { env: fakeEnv, localOnly: true }),
+      null,
+      "仅本机数据绝不允许跨厂商走云端",
+    );
+
+    setPrivacy(true);
+    assert.equal(
+      resolveEmergencyCloudFallback("extract", new Set(["siliconflow"]), { env: fakeEnv }),
+      null,
+      "隐私模式下锁本机的槽位绝不允许云端应急兜底",
+    );
+    setPrivacy(false);
+  });
+});

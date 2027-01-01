@@ -17,7 +17,7 @@ export interface DiagnosticsBundleResult {
 }
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
-  [/\b(?:sk-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})\b/g, "【密钥已脱敏】"],
+  [/\b(?:(?:sk|pk)-[A-Za-z0-9_-]{16,}|AIza[A-Za-z0-9_-]{20,}|ghp_[A-Za-z0-9]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})\b/g, "【密钥已脱敏】"],
   [/\b(?:SESSDATA|bili_jct|sessionid_ss|sessionid|sid_tt|sid_guard|passport_csrf_token)\s*=\s*[^\s;"'`,]+/gi, "【登录态已脱敏】"],
   [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "【邮箱已脱敏】"],
   [/(?<!\d)1[3-9]\d{9}(?!\d)/g, "【手机号已脱敏】"],

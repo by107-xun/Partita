@@ -1003,7 +1003,7 @@ function saveRetries(): void {
 export function isTransientHelpError(err: unknown): boolean {
   const msg = String(err instanceof Error ? err.message : err ?? "").toLowerCase();
   const name = err instanceof Error ? err.name.toLowerCase() : "";
-  return /402|insufficient balance|408|429|rate limit|50[0234]|529|overloaded|timeout|timed out|fetch failed|connection error|apiconnectionerror|econnreset|econnrefused|econnaborted|etimedout|enotfound|eai_again|socket|network|aborted|temporarily unavailable|预算护栏|暂停非交互|budget/.test(`${name} ${msg}`);
+  return /401|402|403|unauthorized|invalid api key|insufficient balance|408|429|rate limit|50[0234]|529|overloaded|timeout|timed out|fetch failed|connection error|apiconnectionerror|econnreset|econnrefused|econnaborted|etimedout|enotfound|eai_again|socket|network|aborted|temporarily unavailable|预算护栏|暂停非交互|budget/.test(`${name} ${msg}`);
 }
 
 const inflightRetryMeta = new Map<string, { attempts: number; enqueuedAt: number }>();
@@ -1431,8 +1431,8 @@ export async function considerHelpFrom(
     if (todoChatErr) {
       if (seg.todos && isTransientHelpError(todoChatErr)) {
         const errMsg = todoChatErr instanceof Error ? todoChatErr.message : String(todoChatErr);
-        const isBudgetPause = /预算护栏|暂停非交互|budget/i.test(errMsg);
-        const n = enqueueHelpRetry(seg, goals, now, isBudgetPause ? 15 * 60_000 : undefined);
+        const isSlowRetry = /401|403|unauthorized|invalid api key|预算护栏|暂停非交互|budget/i.test(errMsg);
+        const n = enqueueHelpRetry(seg, goals, now, isSlowRetry ? 15 * 60_000 : undefined);
         ensureRetryTimer();
         console.warn(`[新待办·补抽入队] 临时故障（${errMsg}），已持久化暂存「${seg.from}」待恢复后自动补抽（队列 ${n} 条）`);
       }

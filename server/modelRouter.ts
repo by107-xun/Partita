@@ -548,8 +548,53 @@ const listeners: (() => void)[] = [];
 export function onModelRoutingChanged(fn: () => void): void {
   listeners.push(fn);
 }
+
+export interface ProviderAuthErrorInfo {
+  providerId: string;
+  providerName: string;
+  status: number;
+  fallbackUsed?: string;
+}
+const authErrorListeners = new Set<(info: ProviderAuthErrorInfo) => void>();
+const lastAuthAlertAt = new Map<string, number>();
+const AUTH_ALERT_COOLDOWN_MS = 6 * 3_600_000;
+
+export function onProviderAuthError(fn: (info: ProviderAuthErrorInfo) => void): () => void {
+  authErrorListeners.add(fn);
+  return () => authErrorListeners.delete(fn);
+}
+
+export function _resetProviderAuthAlertsForTest(): void {
+  lastAuthAlertAt.clear();
+}
+
+export function isProviderAuthOrBillingError(err: unknown): { matched: boolean; status?: number } {
+  const statusRaw = Number((err as { status?: unknown; statusCode?: unknown } | null)?.status
+    ?? (err as { statusCode?: unknown } | null)?.statusCode);
+  if (statusRaw === 401 || statusRaw === 402 || statusRaw === 403) {
+    return { matched: true, status: statusRaw };
+  }
+  const msg = String(err instanceof Error ? err.message : err ?? "");
+  const codeM = /\b(401|402|403)\b/.exec(msg);
+  if (codeM) return { matched: true, status: Number(codeM[1]) };
+  if (/unauthorized|invalid api key|incorrect api key|authentication failed|insufficient balance/i.test(msg)) {
+    return { matched: true, status: /balance/i.test(msg) ? 402 : 401 };
+  }
+  return { matched: false };
+}
+
+function emitProviderAuthError(info: ProviderAuthErrorInfo, now = Date.now()): void {
+  const prev = lastAuthAlertAt.get(info.providerId) ?? 0;
+  if (prev > 0 && now - prev < AUTH_ALERT_COOLDOWN_MS) return;
+  lastAuthAlertAt.set(info.providerId, now);
+  for (const fn of authErrorListeners) {
+    try { fn(info); } catch {  }
+  }
+}
+
 function notifyChanged(): void {
   clientCache.clear();
+  lastAuthAlertAt.clear();
   for (const fn of listeners) {
     try { fn(); } catch {  }
   }
@@ -1250,6 +1295,42 @@ async function runTarget(
   return r;
 }
 
+const EMERGENCY_CLOUD_PRIORITY: ReadonlyArray<{ providerId: string; textModel: (env: NodeJS.ProcessEnv) => string; visionModel?: string }> = [
+  { providerId: "deepseek", textModel: (env) => env.CHAT_MODEL?.trim() || "deepseek-chat" },
+  { providerId: "zhipu", textModel: () => "glm-4-flash", visionModel: "glm-4v-flash" },
+  { providerId: "dashscope", textModel: () => "qwen-plus", visionModel: "qwen-vl-plus" },
+  { providerId: "siliconflow", textModel: () => "deepseek-ai/DeepSeek-V4.1-Flash", visionModel: "Qwen/Qwen3-VL-30B-A3B-Instruct" },
+];
+
+export function resolveEmergencyCloudFallback(
+  slotId: ModelSlotId,
+  excludeProviderIds: ReadonlySet<string>,
+  opts: { env?: NodeJS.ProcessEnv; localOnly?: boolean; privacyLocked?: boolean } = {},
+): ResolvedTarget | null {
+  if (opts.localOnly || opts.privacyLocked || (SLOT_META[slotId].privacyLocksLocal && privacyOn())) {
+    return null;
+  }
+  const env = opts.env ?? process.env;
+  for (const cand of EMERGENCY_CLOUD_PRIORITY) {
+    if (excludeProviderIds.has(cand.providerId)) continue;
+    if (slotId === "vision" && !cand.visionModel) continue;
+    const prov = getProvider(cand.providerId);
+    if (!prov) continue;
+    const key = getProviderApiKey(prov.id, env);
+    if (!key) continue;
+    const model = slotId === "vision" ? cand.visionModel! : cand.textModel(env);
+    return {
+      mode: "cloud",
+      providerId: prov.id,
+      providerName: prov.name,
+      baseUrl: prov.baseUrl,
+      apiKey: key,
+      model,
+    };
+  }
+  return null;
+}
+
 export async function slotChat(
   slotId: ModelSlotId,
   params: Record<string, unknown>,
@@ -1266,16 +1347,89 @@ export async function slotChat(
       }
     : params;
   const plan = resolveSlotPlan(slotId, { localOnly: opts?.localOnly, privacyLocked: opts?.privacyLocked });
+  const cloudAllowed = !(opts?.localOnly || opts?.privacyLocked || (SLOT_META[slotId].privacyLocksLocal && privacyOn()));
   try {
     return await runTarget(slotId, plan.primary, safeParams, opts);
   } catch (err) {
-    if (opts?.noFallback || !plan.fallback) throw err;
-    if (plan.fallback.mode === "cloud" && (opts?.localOnly || opts?.privacyLocked || (SLOT_META[slotId].privacyLocksLocal && privacyOn()))) {
+    const authErr = plan.primary.mode === "cloud" ? isProviderAuthOrBillingError(err) : { matched: false as const };
+    const triedProviders = new Set<string>(plan.primary.mode === "cloud" ? [plan.primary.providerId] : []);
+    if (opts?.noFallback) {
+      if (authErr.matched) {
+        emitProviderAuthError({
+          providerId: plan.primary.providerId,
+          providerName: plan.primary.providerName,
+          status: authErr.status ?? 401,
+        });
+      }
       throw err;
     }
-    if (plan.fallback.mode === "cloud" && !plan.fallback.apiKey) throw err;
-    opts?.onFallback?.(err, plan.primary, plan.fallback);
-    return runTarget(slotId, plan.fallback, safeParams, opts);
+
+    const sameDeadCloudProvider = Boolean(
+      authErr.matched
+      && plan.fallback?.mode === "cloud"
+      && plan.fallback.providerId === plan.primary.providerId,
+    );
+    const canTryConfiguredFallback = Boolean(
+      plan.fallback
+      && !sameDeadCloudProvider
+      && (plan.fallback.mode === "local" || (cloudAllowed && plan.fallback.apiKey)),
+    );
+
+    let lastErr: unknown = err;
+    if (canTryConfiguredFallback && plan.fallback) {
+      if (plan.fallback.mode === "cloud") triedProviders.add(plan.fallback.providerId);
+      try {
+        opts?.onFallback?.(err, plan.primary, plan.fallback);
+        const res = await runTarget(slotId, plan.fallback, safeParams, opts);
+        if (authErr.matched) {
+          emitProviderAuthError({
+            providerId: plan.primary.providerId,
+            providerName: plan.primary.providerName,
+            status: authErr.status ?? 401,
+            fallbackUsed: `${plan.fallback.providerName}·${plan.fallback.model}`,
+          });
+        }
+        return res;
+      } catch (fbErr) {
+        lastErr = fbErr;
+      }
+    }
+
+    if (plan.primary.mode === "cloud" && cloudAllowed) {
+      const emergency = resolveEmergencyCloudFallback(slotId, triedProviders, {
+        localOnly: opts?.localOnly,
+        privacyLocked: opts?.privacyLocked,
+      });
+      if (emergency) {
+        console.warn(
+          `[模型路由·跨厂商应急兜底] ${plan.primary.providerName} 调用失败（${err instanceof Error ? err.message : String(err)}）→ 自动切换 ${emergency.providerName}·${emergency.model}`,
+        );
+        try {
+          opts?.onFallback?.(err, plan.primary, emergency);
+          const res = await runTarget(slotId, emergency, safeParams, opts);
+          if (authErr.matched) {
+            emitProviderAuthError({
+              providerId: plan.primary.providerId,
+              providerName: plan.primary.providerName,
+              status: authErr.status ?? 401,
+              fallbackUsed: `${emergency.providerName}·${emergency.model}`,
+            });
+          }
+          return res;
+        } catch (emErr) {
+          lastErr = emErr;
+        }
+      }
+    }
+
+    if (authErr.matched) {
+      emitProviderAuthError({
+        providerId: plan.primary.providerId,
+        providerName: plan.primary.providerName,
+        status: authErr.status ?? 401,
+      });
+    }
+    throw lastErr;
   }
 }
 

@@ -21,7 +21,7 @@ const BINARY_EXT = new Set([
 const BUILTIN_RULES = [
   {
     name: "REAL_SK_API_KEY",
-    re: /\bsk-(?!test|1234|abcd|demo|fake|mock|example|placeholder|xxxx)[A-Za-z0-9_-]{24,}\b/g,
+    re: /\b(?:sk|pk)-(?!test|1234|abcd|demo|fake|mock|example|placeholder|xxxx)[A-Za-z0-9_-]{24,}\b/g,
     allowInTest: true,
   },
   { name: "GOOGLE_AI_KEY", re: /\bAIza[0-9A-Za-z_-]{35}\b/g, allowInTest: false },

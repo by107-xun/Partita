@@ -120,7 +120,7 @@ import { sendPhoneCameraRequest } from "./phone/cameraLook";
 import { DOC_CAVEAT, MAX_DOC_BYTES, MAX_FILE_BYTES, MAX_IMAGE_BYTES, clipText, fileKind, givenFileUnsupported, givenFolderNote, givenTextNote, looksBinary, nameOf, unsupportedWhy } from "./givenFile";
 import { FOLDER_READ_CHARS, FOLDER_READ_FILES, folderTree, readDocx, readPdf, readPptx, readXlsx, walkFolder } from "./readDoc";
 import { envAllowed, lookAllowed, lookBlocked, onPrivacyChange, privacyOn } from "./privacy";
-import { visionSlotCandidates } from "./modelRouter";
+import { onModelRoutingChanged, onProviderAuthError, visionSlotCandidates } from "./modelRouter";
 import { phonePrivacyChanged } from "./phone";
 import { noteOpenWindows } from "./envAwareness";
 import { fileFindArgv, fileIndexDb, onFileIndexChange, onFileIndexProgress, onFileJobDone, refreshFilePaths, startFileIndex } from "./fileIndex";
@@ -1915,6 +1915,37 @@ setPhoneOnSeen((text, media) => {
     } catch {  }
   }
   broadcast({ type: "idle_thought", payload: { text, emotion: "curious", ...(rich ? { rich } : {}) } });
+});
+onProviderAuthError((info) => {
+  const now = Date.now();
+  const tail = info.fallbackUsed
+    ? `，已临时自动切到 ${info.fallbackUsed} 兜底`
+    : "，当前无可用云端兜底（待办/随身听抽取会暂存重试）";
+  const msg = `⚠️ ${info.providerName} API 鉴权或额度异常（HTTP ${info.status}）${tail}，请检查 API Key 或余额。`;
+  console.warn(`[模型路由·鉴权告警] ${msg}`);
+  archiveMessage("idle_thought", msg, { meta: { source: "provider_auth_alert", providerId: info.providerId, status: info.status } });
+  if (clients.petSocket) {
+    dispatchPcDesktopBubble({
+      id: `pc:auth-alert:${info.providerId}:${appDayKey(now)}`,
+      kind: "due_reminder",
+      urgency: "high",
+      title: "模型接口鉴权异常",
+      text: msg,
+      now,
+      deliver: (text) => {
+        send(clients.petSocket!, { type: "idle_thought", payload: { text, emotion: "curious" } });
+      },
+    });
+  }
+  pushPhoneNotice(msg, "模型接口鉴权异常", undefined, {
+    id: `phone:auth-alert:${info.providerId}:${appDayKey(now)}`,
+    kind: "due_reminder",
+  });
+});
+onModelRoutingChanged(() => {
+  void import("./goals/eventOffers").then(({ flushPendingHelpRetries, pendingHelpRetryCount }) => {
+    if (pendingHelpRetryCount() > 0) void flushPendingHelpRetries(Date.now()).catch(() => {  });
+  }).catch(() => {  });
 });
 let lifeAutonomyCheckInFlight = false;
 const prepRetryBackoff = new Map<string, number>();
