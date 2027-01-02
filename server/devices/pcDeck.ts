@@ -63,6 +63,7 @@ export interface VirtualDisplayBootResult {
   adbLaunchedApp?: string;
   adbProvisionedWireless?: boolean;
   adbUnauthorized?: boolean;
+  adbUnauthorizedWireless?: boolean;
   usbPortableWithoutAdb?: boolean;
   launchedBrowserDesk?: boolean;
   deskLanUrl?: string;
@@ -1063,7 +1064,10 @@ function probeTcpPort(host: string, port: number, timeoutMs = 700): Promise<bool
     const finish = (ok: boolean) => {
       if (done) return;
       done = true;
-      try { sock.destroy(); } catch {  }
+      try {
+        if (ok) sock.end();
+        sock.destroy();
+      } catch {  }
       resolve(ok);
     };
     sock.setTimeout(timeoutMs, () => finish(false));
@@ -1081,10 +1085,11 @@ interface AdbParsedDevices {
   usbOnline: string[];
   tcpOnline: string[];
   unauthorized: string[];
+  offline: string[];
 }
 
 function parseAdbDevicesState(devicesOut: string): AdbParsedDevices {
-  const out: AdbParsedDevices = { usbOnline: [], tcpOnline: [], unauthorized: [] };
+  const out: AdbParsedDevices = { usbOnline: [], tcpOnline: [], unauthorized: [], offline: [] };
   for (const rawLine of devicesOut.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith("List of devices") || line.startsWith("*")) continue;
@@ -1096,6 +1101,8 @@ function parseAdbDevicesState(devicesOut: string): AdbParsedDevices {
       else out.usbOnline.push(serial);
     } else if (st === "unauthorized") {
       out.unauthorized.push(serial);
+    } else if (st === "offline") {
+      out.offline.push(serial);
     }
   }
   return out;
@@ -1252,17 +1259,69 @@ async function isLikelyTabletDevice(adbPath: string, serial: string, pkgs: strin
   return false;
 }
 
-async function lookupIpByMac(mac: string): Promise<string | null> {
-  const target = normalizeMac(mac);
-  if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(target)) return null;
+async function lookupArpMacMap(): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
   try {
     const { stdout } = await execFileAsync("arp", ["-a"], { timeout: 3_000, windowsHide: true });
     for (const line of String(stdout || "").split(/\r?\n/)) {
       const m = line.match(/^\s*(\d{1,3}(?:\.\d{1,3}){3})\s+([0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){5})\b/);
-      if (m && normalizeMac(m[2]) === target) return m[1];
+      if (m) map.set(m[1], normalizeMac(m[2]));
     }
   } catch {  }
+  return map;
+}
+
+async function lookupIpByMac(mac: string): Promise<string | null> {
+  const target = normalizeMac(mac);
+  if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(target)) return null;
+  const arp = await lookupArpMacMap();
+  for (const [ip, m] of arp.entries()) {
+    if (m === target) return ip;
+  }
   return null;
+}
+
+export function buildLanSubnetScanIps(
+  localIps: readonly string[],
+  excludeIps: ReadonlySet<string> = new Set(),
+): string[] {
+  const selfSet = new Set(localIps);
+  const prefixes: string[] = [];
+  for (const ip of localIps) {
+    if (!/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) continue;
+    const prefix = ip.split(".").slice(0, 3).join(".");
+    if (!prefixes.includes(prefix)) prefixes.push(prefix);
+  }
+  const out: string[] = [];
+  for (const prefix of prefixes.slice(0, 2)) {
+    for (let host = 2; host <= 254; host++) {
+      const ip = `${prefix}.${host}`;
+      if (selfSet.has(ip) || excludeIps.has(ip)) continue;
+      out.push(ip);
+    }
+  }
+  return out;
+}
+
+async function scanLanSubnetTcpPort(
+  ips: readonly string[],
+  port = 5555,
+  timeoutMs = 420,
+  concurrency = 48,
+): Promise<string[]> {
+  if (!ips.length) return [];
+  const hits: string[] = [];
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < ips.length) {
+      const ip = ips[cursor++];
+      if (await probeTcpPort(ip, port, timeoutMs)) {
+        hits.push(ip);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(concurrency, ips.length) }, () => worker()));
+  return hits;
 }
 
 async function listLanArpIpv4s(): Promise<string[]> {
@@ -1352,7 +1411,7 @@ async function driveSpacedeskAutoConnect(
     await new Promise<void>((r) => setTimeout(r, 1800));
   }
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 5; attempt++) {
     xml = await dumpTabletUiXml(adbPath, serial);
     if (!xml) {
       await new Promise<void>((r) => setTimeout(r, 1000));
@@ -1373,7 +1432,8 @@ async function driveSpacedeskAutoConnect(
     }
 
     const connNode = nodes.find(
-      (n) => (n.resourceId.endsWith(":id/expandedListItemText") || /Connection:/i.test(n.text))
+      (n) => !n.resourceId.endsWith(":id/txtDisplayDetached")
+        && (n.resourceId.endsWith(":id/expandedListItemText") || /Connection:/i.test(n.text) || localIps.some((ip) => n.text.includes(ip)))
         && localIps.some((ip) => n.text.includes(ip)),
     );
     if (connNode) {
@@ -1415,6 +1475,7 @@ async function tryWakeAndroidViewerViaAdb(
   tappedPcIp?: string;
   provisionedWireless?: boolean;
   unauthorized?: boolean;
+  unauthorizedIsWireless?: boolean;
   usbPortableWithoutAdb?: boolean;
   launchedBrowserDesk?: boolean;
   deskLanUrl?: string;
@@ -1429,6 +1490,66 @@ async function tryWakeAndroidViewerViaAdb(
   try {
     let parsed = parseAdbDevicesState(await runAdb(adbPath, ["devices"], 10_000));
     const store = loadSavedDeskAdbStore();
+    const savedMacs = new Set(store.tablets.map((t) => (t.mac ? normalizeMac(t.mac) : "")).filter(Boolean));
+
+    const connectTargetsWithHandshake = async (targets: readonly { host: string; port: number }[]) => {
+      if (!targets.length) return;
+      // 刚用原始 TCP 探测过 5555 端口后稍等片刻，避免 Android adbd 尚未清理完探测连接时收到 adb connect 误落入 unauthorized
+      await new Promise<void>((r) => setTimeout(r, 350));
+      const connectedKeys: string[] = [];
+      for (const hit of targets) {
+        const key = `${hit.host}:${hit.port}`;
+        connectedKeys.push(key);
+        await runAdb(adbPath, ["connect", key], 4_000).catch(() => "");
+      }
+      parsed = parseAdbDevicesState(await runAdb(adbPath, ["devices"], 4_000));
+      for (let wait = 0; !parsed.tcpOnline.length && (parsed.unauthorized.length || parsed.offline.length) && wait < 4; wait++) {
+        await new Promise<void>((r) => setTimeout(r, 850));
+        if (wait === 1) {
+          // 对已登记为 unauthorized/offline 的无线 transport 直接再次 adb connect 会被 ADB 当作 no-op，需先 disconnect 再重连触发重新握手
+          const staleKeys = connectedKeys.filter((k) => parsed.offline.includes(k) || parsed.unauthorized.includes(k));
+          if (staleKeys.length) {
+            for (const key of staleKeys) {
+              await runAdb(adbPath, ["disconnect", key], 2_500).catch(() => "");
+            }
+            await new Promise<void>((r) => setTimeout(r, 550));
+            for (const key of staleKeys) {
+              await runAdb(adbPath, ["connect", key], 4_000).catch(() => "");
+            }
+          }
+        }
+        parsed = parseAdbDevicesState(await runAdb(adbPath, ["devices"], 4_000));
+      }
+      for (const off of parsed.offline) {
+        if (off.includes(":") && connectedKeys.includes(off)) {
+          await runAdb(adbPath, ["disconnect", off], 2_500).catch(() => "");
+        }
+      }
+      if (parsed.offline.some((off) => off.includes(":"))) {
+        parsed = parseAdbDevicesState(await runAdb(adbPath, ["devices"], 4_000));
+      }
+    };
+
+    if (!parsed.usbOnline.length && !parsed.tcpOnline.length) {
+      for (const staleOff of parsed.offline.filter((s) => s.includes(":"))) {
+        await runAdb(adbPath, ["disconnect", staleOff], 2_500).catch(() => "");
+      }
+      const staleUnauthTcp = parsed.unauthorized.filter((s) => s.includes(":"));
+      if (staleUnauthTcp.length) {
+        for (const key of staleUnauthTcp) {
+          await runAdb(adbPath, ["disconnect", key], 2_500).catch(() => "");
+        }
+        await new Promise<void>((r) => setTimeout(r, 550));
+        for (const key of staleUnauthTcp) {
+          await runAdb(adbPath, ["connect", key], 4_000).catch(() => "");
+        }
+        parsed = parseAdbDevicesState(await runAdb(adbPath, ["devices"], 4_000));
+        for (let wait = 0; !parsed.tcpOnline.length && parsed.unauthorized.length && wait < 3; wait++) {
+          await new Promise<void>((r) => setTimeout(r, 800));
+          parsed = parseAdbDevicesState(await runAdb(adbPath, ["devices"], 4_000));
+        }
+      }
+    }
 
     if (!parsed.usbOnline.length && !parsed.tcpOnline.length && !parsed.unauthorized.length) {
       const candidates: Array<{ host: string; port: number }> = [];
@@ -1457,18 +1578,32 @@ async function tryWakeAndroidViewerViaAdb(
         candidates.map(async (c) => ({ ...c, open: await probeTcpPort(c.host, c.port, 700) })),
       );
       const reachable = probed.filter((c) => c.open);
-      for (const hit of reachable) {
-        await runAdb(adbPath, ["connect", `${hit.host}:${hit.port}`], 4_000).catch(() => "");
-      }
       if (reachable.length) {
-        parsed = parseAdbDevicesState(await runAdb(adbPath, ["devices"], 4_000));
+        await connectTargetsWithHandshake(reachable);
+      }
+
+      if (!parsed.usbOnline.length && !parsed.tcpOnline.length && !parsed.unauthorized.length) {
+        const triedHosts = new Set(candidates.map((c) => c.host));
+        const scanIps = buildLanSubnetScanIps(getLocalLanIpv4s(), triedHosts);
+        const foundIps = await scanLanSubnetTcpPort(scanIps, 5555, 420, 48);
+        if (foundIps.length) {
+          const freshArp = await lookupArpMacMap();
+          const ranked = [...foundIps].sort((a, b) => {
+            const ma = savedMacs.has(freshArp.get(a) ?? "") ? 0 : 1;
+            const mb = savedMacs.has(freshArp.get(b) ?? "") ? 0 : 1;
+            return ma - mb;
+          });
+          console.log(`[副屏·自动拉起] 局域网主动扫描发现 TCP 5555 候选：${ranked.join("、")}`);
+          await connectTargetsWithHandshake(ranked.map((host) => ({ host, port: 5555 })));
+        }
       }
     }
 
     const orderedSerials = [...parsed.usbOnline, ...parsed.tcpOnline];
     if (!orderedSerials.length) {
       if (parsed.unauthorized.length) {
-        return { attempted: true, woke: false, unauthorized: true };
+        const isWireless = parsed.unauthorized.every((s) => s.includes(":"));
+        return { attempted: true, woke: false, unauthorized: true, unauthorizedIsWireless: isWireless };
       }
       const usbPortable = await detectUsbPortableAndroidConnected();
       return { attempted: true, woke: false, usbPortableWithoutAdb: usbPortable };
@@ -1605,7 +1740,8 @@ async function tryWakeAndroidViewerViaAdb(
     }
 
     if (parsed.unauthorized.length) {
-      return { attempted: true, woke: false, unauthorized: true };
+      const isWireless = parsed.unauthorized.every((s) => s.includes(":"));
+      return { attempted: true, woke: false, unauthorized: true, unauthorizedIsWireless: isWireless };
     }
     return { attempted: true, woke: false };
   } catch {
@@ -1681,6 +1817,7 @@ export async function ensureVirtualDisplayHost(
     res.adbLaunchedApp = adb.launchedApp;
     res.adbProvisionedWireless = adb.provisionedWireless;
     res.adbUnauthorized = adb.unauthorized;
+    res.adbUnauthorizedWireless = adb.unauthorizedIsWireless;
     res.usbPortableWithoutAdb = adb.usbPortableWithoutAdb;
     res.launchedBrowserDesk = adb.launchedBrowserDesk;
     res.deskLanUrl = adb.deskLanUrl;

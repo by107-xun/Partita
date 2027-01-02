@@ -382,6 +382,12 @@ function buildDeskOfflineDiagnosis(
 ): { label: string; message: string } {
   const prefix = boot?.note ? `${boot.note}，但` : "";
   if (boot?.adbUnauthorized) {
+    if (boot.adbUnauthorizedWireless) {
+      return {
+        label: "需要授权",
+        message: "已在局域网无线扫到平板，但平板正在等待确认调试授权：请点亮平板屏幕并点击「始终允许 USB 调试」，点完跟我说「好了」就能自动拉起副屏",
+      };
+    }
     return {
       label: "需要授权",
       message: "检测到新平板已经插上数据线了，请在平板屏幕上点一下「始终允许 USB 调试」，点完直接跟我说「好了」就能自动连上",

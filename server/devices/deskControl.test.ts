@@ -503,3 +503,50 @@ test("🖥 真多副屏加固：多屏默认选最小副屏、支持专属屏记
   assert.match(offRes.message, /4 块扩展副屏/);
   _resetDeskControlForTest();
 });
+
+test("📡 无线 ADB /24 局域网主动扫描生成 + 无线待授权诊断不误报插数据线", async () => {
+  const { buildLanSubnetScanIps } = await import("./pcDeck");
+  const { applyDeskControl, _resetDeskControlForTest } = await import("./deskControl");
+  _resetDeskControlForTest();
+
+  const scan = buildLanSubnetScanIps(["192.168.50.10"], new Set(["192.168.50.11", "192.168.50.12"]));
+  assert.equal(scan.includes("192.168.50.13"), true, "不在被动 ARP 缓存里的新 DHCP IP 必须被纳入扫描");
+  assert.equal(scan.includes("192.168.50.10"), false, "本机 IP 应排除");
+  assert.equal(scan.includes("192.168.50.1"), false, "网关 .1 应排除");
+  assert.equal(scan.includes("192.168.50.11"), false, "已探测过的 IP 不重复扫");
+  assert.equal(scan.length, 250);
+
+  const rWirelessAuth = await applyDeskControl(
+    { mode: "normal" },
+    Date.now(),
+    {
+      detectEnv: async () => ({
+        displays: [{ index: 1, deviceName: "\\\\.\\DISPLAY1", primary: true, x: 0, y: 0, width: 1707, height: 1067 }],
+        hasSecondary: false,
+        spacedeskInstalled: true,
+        superDisplayInstalled: false,
+      }),
+      ensureHost: async () => ({
+        attemptedStartService: false,
+        serviceStarted: false,
+        launchedTray: false,
+        launchedConsole: false,
+        adbWakeAttempted: true,
+        adbWokeDevice: false,
+        adbUnauthorized: true,
+        adbUnauthorizedWireless: true,
+        note: "",
+      }),
+      setDisplayMode: async () => ({ ok: true, message: "ok" }),
+      isWindowRunning: async () => false,
+      launchWindow: async () => ({ ok: true, message: "ok" }),
+      closeWindow: async () => ({ ok: true, message: "ok" }),
+      pollWaitMs: 0,
+    },
+  );
+  assert.equal(rWirelessAuth.ok, false);
+  assert.equal(rWirelessAuth.label, "需要授权");
+  assert.match(rWirelessAuth.message, /无线扫到平板/);
+  assert.doesNotMatch(rWirelessAuth.message, /已经插上数据线/, "无线 ADB 待授权不应误称插上了数据线");
+  _resetDeskControlForTest();
+});
